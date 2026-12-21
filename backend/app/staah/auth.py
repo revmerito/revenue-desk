@@ -16,6 +16,10 @@ and the Partner API (no OTP, no captcha) is the path for it.
 
 from __future__ import annotations
 
+import base64
+import json
+from datetime import datetime, timezone
+
 import httpx
 
 from .base import StaahAuthError, StaahError, pick
@@ -111,3 +115,13 @@ def _shape(v, depth: int = 0):
     if isinstance(v, list):
         return [_shape(v[0], depth + 1)] if v else []
     return type(v).__name__
+
+
+def token_expiry(token: str | None) -> datetime | None:
+    """Expiry written inside the STAAH session token (a JWT), read without verifying it."""
+    try:
+        part = str(token).split()[-1].split(".")[1]
+        exp = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))["exp"]
+        return datetime.fromtimestamp(float(exp), timezone.utc).replace(tzinfo=None)
+    except Exception:
+        return None

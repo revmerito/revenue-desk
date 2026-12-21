@@ -6,6 +6,13 @@ import { ago } from "../lib/format";
 import type { DiscoveredProperty, GroupStaah as GroupStaahData } from "../lib/types";
 import { Pill, Q } from "../components/Ui";
 
+function expiresIn(iso: string | null) {
+  if (!iso) return "—";
+  const h = (new Date(iso).getTime() - Date.now()) / 3_600_000;
+  if (h <= 0) return "expired";
+  return h < 1 ? `in ${Math.max(1, Math.round(h * 60))} min` : `in ${Math.round(h)} hr`;
+}
+
 /** One STAAH login for the whole group. Admins connect once; every hotel uses the token with its own propid. */
 export default function GroupStaah() {
   const qc = useQueryClient();
@@ -45,8 +52,8 @@ export default function GroupStaah() {
                 <div className="mini" style={{ gridTemplateColumns: "repeat(4,minmax(0,1fr))" }}>
                   <div><b><Pill tone={s.session.status === "ok" ? "good" : s.session.status === "new" ? "warn" : "bad"}>{s.session.status}</Pill></b><span>{s.session.mode === "web" ? "STAAH login" : "Partner API"}</span></div>
                   <div><b>{s.hotels.filter((h) => h.connected).length}/{s.hotels.length}</b><span>Hotels linked</span></div>
-                  <div><b>{ago(s.session.saved_at)}</b><span>Signed in</span></div>
-                  <div><b>{s.session.saved_by}</b><span>By</span></div>
+                  <div><b>{expiresIn(s.session.expires_at)}</b><span>Login expires</span></div>
+                  <div><b>{s.session.saved_by}</b><span>Signed in {ago(s.session.saved_at)}</span></div>
                 </div>
                 {s.session.last_error && <div className="error-box" style={{ marginTop: 10 }}>{s.session.last_error}</div>}
                 <div className="row" style={{ marginTop: 12 }}>

@@ -42,7 +42,7 @@ def sec(title, *blocks, sub=None): return {"title": title, "sub": sub, "blocks":
 
 def _no_data(hd: HotelData) -> list | None:
     if not hd.has_bookings():
-        return [sec("No bookings yet", note("Connect STAAH on Hotel settings → Data sources and run a bookings sync. This report fills from real bookings only."))]
+        return [sec("No bookings yet", note("Sign in once on Connect STAAH, link this hotel, and run a bookings sync. This report fills from real bookings only."))]
     return None
 
 

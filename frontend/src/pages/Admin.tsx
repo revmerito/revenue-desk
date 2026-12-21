@@ -102,7 +102,7 @@ export function Team() {
           )}
           <div className="field" style={{ justifyContent: "flex-end" }}><button className="btn primary" disabled={add.isPending}>Add person</button></div>
         </form>
-        <p className="note" style={{ marginTop: 10 }}>Admin and revenue manager see every hotel. GM, owner and front office see only the hotels ticked. Admin, revenue manager and GM can change prices; front office can answer reviews.</p>
+        <p className="note" style={{ marginTop: 10 }}>Admin and revenue manager see every hotel. GM, owner and front office see only the hotels ticked. Admin and revenue manager can change hotel settings and connect STAAH; only admin manages the team.</p>
       </div>
     </>
   );

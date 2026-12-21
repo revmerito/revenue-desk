@@ -25,7 +25,11 @@ export default function Today() {
                 <Empty
                   title="No bookings synced yet"
                   text="Today fills from the bookings and rates in STAAH. Nothing on this page is estimated."
-                  steps={d.freshness.connected ? ["Run a sync on Hotel settings → Data sources", "Pull 12 to 24 months of history for same-time-last-year"] : ["Enter the STAAH Max ID on Hotel settings → Property", "Connect STAAH on Data sources and run the first sync"]}
+                  steps={d.freshness.connected
+                    ? ["Run a sync on Hotel settings → Data sources", "Pull 12 to 24 months of history for same-time-last-year"]
+                    : [...(meta.staah_max_id ? [] : ["Enter the STAAH Max ID on Hotel settings → Property"]),
+                      "Sign in to STAAH once on Connect STAAH (left menu); one login covers every hotel",
+                      "Discover & import the properties, or set this hotel's propid and press Use group login on Data sources"]}
                   action={["Open data sources", "settings?tab=sources"]}
                 />
               )}

@@ -2,8 +2,10 @@
 
   python -m app.worker
 
-Bookings every 15 minutes, rates & inventory every 60 minutes, setup once a day,
-nightly on-the-books snapshot after 02:00 hotel time. One hotel at a time, read only.
+Bookings every 15 minutes, rates & inventory every 60 minutes, setup and a 180-day booking
+sweep (catches later cancellations) once a day, nightly on-the-books snapshot after 02:00
+hotel time. Intervals count from the last attempt, so a failing job is not retried every
+minute against a live channel manager. One hotel at a time, read only.
 """
 
 import logging
@@ -14,19 +16,20 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from .db import Base, SessionLocal, engine
-from .models import Hotel, OtbSnapshot, StaahConnection
+from .models import Hotel, OtbSnapshot, StaahConnection, SyncRun
 from .staah import sync
 
 log = logging.getLogger("rd.worker")
-EVERY = {"bookings": timedelta(minutes=15), "ari": timedelta(minutes=60), "setup": timedelta(hours=24)}
-LAST = {"bookings": "last_bookings_at", "ari": "last_ari_at", "setup": "last_setup_at"}
+EVERY = {"setup": timedelta(hours=24), "ari": timedelta(minutes=60), "bookings": timedelta(minutes=15), "sweep": timedelta(hours=24)}
 
 
-def due(conn: StaahConnection, now: datetime) -> list[str]:
+def due(db, hotel_id: int, now: datetime) -> list[str]:
+    """Jobs whose last attempt (ok or failed) is older than their interval."""
     out = []
-    for kind in ("setup", "ari", "bookings"):
-        last = getattr(conn, LAST[kind])
-        if last is None or now - last >= EVERY[kind]:
+    for kind, every in EVERY.items():
+        last = db.scalar(select(SyncRun.started_at).where(SyncRun.hotel_id == hotel_id, SyncRun.kind == kind)
+                         .order_by(SyncRun.id.desc()).limit(1))
+        if last is None or now - last >= every:
             out.append(kind)
     return out
 
@@ -38,7 +41,7 @@ def tick():
         conns = list(db.scalars(select(StaahConnection).where(StaahConnection.status.in_(["new", "ok", "error"]))))
         for conn in conns:
             h = db.get(Hotel, conn.hotel_id)
-            kinds = due(conn, now)
+            kinds = due(db, h.id, now)
             today = sync.local_today(h)
             hour = datetime.now(ZoneInfo(h.timezone or "Asia/Kolkata")).hour
             if hour >= 2 and not db.scalar(select(OtbSnapshot.id).where(OtbSnapshot.hotel_id == h.id, OtbSnapshot.snapshot_date == today).limit(1)):

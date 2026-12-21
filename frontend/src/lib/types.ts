@@ -201,7 +201,7 @@ export interface SyncRunRow {
   message: string | null;
 }
 export interface GroupStaah {
-  session: { mode: "web" | "partner"; status: string; last_error: string | null; saved_at: string; saved_by: string; has: string[] } | null;
+  session: { mode: "web" | "partner"; status: string; last_error: string | null; saved_at: string; saved_by: string; has: string[]; expires_at: string | null } | null;
   hotels: { id: number; name: string; max_id: string | null; has_propid: boolean; connected: boolean }[];
 }
 export interface DiscoveredProperty {

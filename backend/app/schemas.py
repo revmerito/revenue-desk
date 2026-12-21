@@ -115,5 +115,5 @@ class StaahImportIn(BaseModel):
 
 
 class SyncIn(BaseModel):
-    kinds: list[Literal["setup", "ari", "bookings", "history", "snapshot"]] = ["setup", "ari", "bookings"]
+    kinds: list[Literal["setup", "ari", "bookings", "sweep", "history", "snapshot"]] = ["setup", "ari", "bookings"]
     history_months: int = Field(default=0, ge=0, le=36)

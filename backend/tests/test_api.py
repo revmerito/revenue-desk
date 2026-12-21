@@ -310,3 +310,101 @@ def test_parse_detail_and_skeleton():
     assert d.lines[0].nightly == [5000, 5500] and d.lines[0].rooms == 2 and d.room_total == 21000
     sk = skeleton({"guestName": "Real Person", "email": "a@b.com", "phone": "9876543210", "status": "C", "date": "2026-12-21", "n": 5})
     assert sk == {"guestName": "<text 11>", "email": "<text 7>", "phone": "<text 10>", "status": "C", "date": "2026-12-21", "n": 5}
+
+
+# ------------------------------------------------------------------ group session lifecycle, sweep, worker backoff
+def _jwt(exp: datetime) -> str:
+    import base64
+    import json as _j
+
+    enc = lambda d: base64.urlsafe_b64encode(_j.dumps(d).encode()).decode().rstrip("=")  # noqa: E731
+    return f"{enc({'alg': 'none'})}.{enc({'exp': (exp - datetime(1970, 1, 1)).total_seconds()})}.sig"
+
+
+def test_token_expiry_reads_jwt():
+    from app.staah.auth import token_expiry
+
+    exp = datetime(2027, 1, 2, 3, 4, 5)
+    assert token_expiry(_jwt(exp)) == exp
+    assert token_expiry("Bearer " + _jwt(exp)) == exp
+    assert token_expiry("not-a-jwt") is None
+
+
+def test_expired_group_login_stops_without_calling_staah_and_relogin_resumes(c, monkeypatch):
+    from app.crypto import seal
+    from app.models import Hotel, StaahConnection, StaahSession, User
+
+    h = login(c)
+    hid = c.post("/api/hotels", headers=h, json={"name": "Expiry Hotel", "city": "Lonavala", "staah_max_id": "9101"}).json()["id"]
+    c.patch(f"/api/hotels/{hid}", headers=h, json={"staah_propid": "enc-9101"})
+    with SessionLocal() as db:
+        org = db.query(User).filter_by(email="admin@lakeview.com").one().org_id
+        s = db.query(StaahSession).filter_by(org_id=org).one_or_none() or StaahSession(org_id=org, mode="web", secret="")
+        s.mode, s.status = "web", "ok"
+        s.secret = seal({"token": "old", "exp": (sync.utcnow() - timedelta(hours=1)).isoformat()})
+        db.add(s)
+        db.commit()
+    assert c.post(f"/api/hotels/{hid}/staah/link", headers=h).status_code == 200
+
+    called = []
+    monkeypatch.setattr("app.staah.web.StaahWebClient._post", lambda *a, **k: called.append(1))
+    with SessionLocal() as db:
+        hotel = db.get(Hotel, hid)
+        runs = sync.run(db, hotel, ["bookings", "ari"])
+        assert [r.status for r in runs] == ["error"] and "expired" in runs[0].message  # stops at the first auth error
+        assert db.query(StaahConnection).filter_by(hotel_id=hid).one().status == "expired"
+        assert db.query(StaahSession).filter_by(org_id=hotel.org_id).one().status == "expired"
+    assert called == []  # no request went to STAAH with a dead token
+
+    _fake_auth(monkeypatch, otp=False)
+    assert c.post("/api/staah/login", headers=h, json={"username": "grp.admin", "password": "my-staah-pass"}).json()["status"] == "connected"
+    with SessionLocal() as db:
+        assert db.query(StaahConnection).filter_by(hotel_id=hid).one().status == "new"  # the worker picks it up again
+
+
+def test_cancellation_keeps_day_wise_revenue():
+    from app.models import Hotel, Reservation, User
+
+    with SessionLocal() as db:
+        org = db.query(User).filter_by(email="admin@lakeview.com").one().org_id
+        hotel = Hotel(org_id=org, name="Cancel Hotel", city="X", staah_max_id="9202")
+        db.add(hotel)
+        db.flush()
+        t = sync.local_today(hotel)
+        now = sync.utcnow()
+        b = BookingInfo("C1", "confirmed", now - timedelta(days=60), t + timedelta(days=3), t + timedelta(days=5), 1, "53", "Agoda",
+                        modified_at=now - timedelta(days=60), total_amount=10000, lines=[BookingLine("11", t + timedelta(days=3), t + timedelta(days=5), 1)])
+
+        class Detail:
+            calls = 0
+
+            def booking_detail(self, bid):
+                return BookingDetail([DetailLine("11", "77", 1, [4000, 6000])], room_total=10000)
+
+        sync.upsert_booking(db, hotel, b, Detail(), [5])
+        db.flush()
+        b.status, b.modified_at = "cancelled", now - timedelta(hours=1)
+        sync.upsert_booking(db, hotel, b, None, [0])  # the daily sweep sees the cancellation (no detail call)
+        db.flush()
+        res = db.query(Reservation).filter_by(hotel_id=hotel.id, external_id="C1").one()
+        assert res.status == "cancelled" and res.cancelled_at is not None
+        assert sorted(n.revenue for n in res.nights) == [4000, 6000]  # not flattened to an even split
+        db.rollback()
+
+
+def test_worker_backs_off_after_a_failed_attempt():
+    from app.models import Hotel, SyncRun, User
+    from app.worker import due
+
+    with SessionLocal() as db:
+        org = db.query(User).filter_by(email="admin@lakeview.com").one().org_id
+        hotel = Hotel(org_id=org, name="Backoff Hotel", city="X")
+        db.add(hotel)
+        db.flush()
+        now = sync.utcnow()
+        assert set(due(db, hotel.id, now)) == {"setup", "ari", "bookings", "sweep"}
+        db.add(SyncRun(hotel_id=hotel.id, kind="bookings", status="error", started_at=now - timedelta(minutes=2)))
+        db.flush()
+        assert "bookings" not in due(db, hotel.id, now)  # failed 2 minutes ago: wait for the interval
+        assert "bookings" in due(db, hotel.id, now + timedelta(minutes=14))
+        db.rollback()

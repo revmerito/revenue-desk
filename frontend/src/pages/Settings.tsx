@@ -125,7 +125,7 @@ function Sources() {
               {!s.max_id && <p className="note"><Pill tone="warn">Needed</Pill> Enter the STAAH Max ID on the Property tab first.</p>}
               {c ? (
                 <div className="mini" style={{ gridTemplateColumns: "repeat(4,minmax(0,1fr))" }}>
-                  <div><b><Pill tone={c.status === "ok" ? "good" : c.status === "new" ? "warn" : "bad"}>{c.status}</Pill></b><span>{c.mode === "web" ? "Pasted web session (test)" : "Partner API"}</span></div>
+                  <div><b><Pill tone={c.status === "ok" ? "good" : c.status === "new" ? "warn" : "bad"}>{c.status}</Pill></b><span>{c.has.length === 0 ? "Group STAAH login" : c.mode === "web" ? "Pasted web session" : "Partner API"}</span></div>
                   <div><b>{c.last_bookings_at ? ago(c.last_bookings_at) : "—"}</b><span>Bookings synced</span></div>
                   <div><b>{c.last_ari_at ? ago(c.last_ari_at) : "—"}</b><span>Rates synced</span></div>
                   <div><b>{c.history_from ?? "—"}</b><span>Bookings pulled from</span></div>

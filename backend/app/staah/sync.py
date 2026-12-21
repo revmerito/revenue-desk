@@ -18,6 +18,7 @@ from .web import StaahWebClient
 
 log = logging.getLogger("rd.staah")
 MAX_DETAILS_PER_RUN = 300
+SWEEP_DAYS = 180
 
 
 def utcnow() -> datetime:
@@ -46,6 +47,8 @@ def client_for(db: Session, hotel: Hotel, conn: StaahConnection) -> StaahClient:
                                   cid, csec, pause=s.staah_pause)
     # web: token can come from the group login, propid is per hotel
     token = hsec.get("token") or gsec.get("token")
+    if not hsec.get("token") and gsec.get("exp") and datetime.fromisoformat(gsec["exp"]) <= utcnow():
+        raise StaahAuthError("The group STAAH login has expired. Sign in again on Connect STAAH.")
     propid = hsec.get("propid") or hotel.staah_propid
     pak = hsec.get("property_auth_key") or gsec.get("property_auth_key")
     if not (hotel.staah_max_id and token and propid):
@@ -131,6 +134,8 @@ def build_nights(res: Reservation, b: BookingInfo, detail: BookingDetail | None)
 def upsert_booking(db: Session, hotel: Hotel, b: BookingInfo, c: StaahClient | None, budget: list[int]) -> Reservation:
     res = db.scalar(select(Reservation).where(Reservation.hotel_id == hotel.id, Reservation.source == "staah", Reservation.external_id == b.external_id))
     changed = res is None or res.modified_at != b.modified_at or res.status != b.status
+    # dates, rooms or amount changed: nightly revenue must be rebuilt; a status change alone keeps it
+    reshaped = res is None or (res.arrival, res.departure, res.rooms, res.total_amount) != (b.arrival, b.departure, b.rooms, b.total_amount)
     was_cancelled = res is not None and res.status == "cancelled"
     if res is None:
         res = Reservation(hotel_id=hotel.id, source="staah", external_id=b.external_id, booked_at=b.booked_at,
@@ -143,7 +148,7 @@ def upsert_booking(db: Session, hotel: Hotel, b: BookingInfo, c: StaahClient | N
         res.cancelled_at = b.modified_at or utcnow()
     elif b.status != "cancelled":
         res.cancelled_at = None
-    if changed or not res.nights:
+    if (changed and reshaped) or not res.nights:
         detail = None
         recent = b.departure >= local_today(hotel) - timedelta(days=45)
         if c is not None and b.status in ON_BOOKS and recent and budget[0] > 0:
@@ -187,9 +192,16 @@ def take_snapshot(db: Session, hotel: Hotel, on: date | None = None) -> int:
     return len(nights)
 
 
+def _group_session(db: Session, hotel: Hotel, conn: StaahConnection | None) -> StaahSession | None:
+    """The group login, when this hotel uses it (no secret of its own)."""
+    if conn is None or conn.secret:
+        return None
+    return db.scalar(select(StaahSession).where(StaahSession.org_id == hotel.org_id))
+
+
 # ------------------------------------------------------------------ one run
 def run(db: Session, hotel: Hotel, kinds: list[str], history_months: int = 0) -> list[SyncRun]:
-    """kinds: setup, ari, bookings, history, snapshot. Each is recorded as a SyncRun."""
+    """kinds: setup, ari, bookings, sweep, history, snapshot. Each is recorded as a SyncRun."""
     conn = db.scalar(select(StaahConnection).where(StaahConnection.hotel_id == hotel.id))
     runs = []
     if not conn and kinds != ["snapshot"]:
@@ -217,6 +229,9 @@ def run(db: Session, hotel: Hotel, kinds: list[str], history_months: int = 0) ->
                     conn.last_bookings_at = utcnow()
                     if not conn.history_from or conn.history_from > since:
                         conn.history_from = since
+                elif kind == "sweep":
+                    sr.rows = sync_bookings(db, hotel, client, today - timedelta(days=SWEEP_DAYS), today)
+                    sr.message = f"Re-read bookings made in the last {SWEEP_DAYS} days"
                 elif kind == "history":
                     start = today - timedelta(days=int(history_months * 30.5))
                     stop = (conn.history_from or today) - timedelta(days=1)
@@ -231,11 +246,17 @@ def run(db: Session, hotel: Hotel, kinds: list[str], history_months: int = 0) ->
                 sr.status = "ok"
                 if conn and kind != "snapshot":
                     conn.status, conn.last_error = "ok", None
+                    sess = _group_session(db, hotel, conn)
+                    if sess and sess.status != "ok":
+                        sess.status, sess.last_error = "ok", None
             except StaahAuthError as e:
                 db.rollback()
                 sr.status, sr.message = "error", str(e)
                 if conn:
                     conn.status, conn.last_error = "expired", str(e)
+                sess = _group_session(db, hotel, conn)
+                if sess:
+                    sess.status, sess.last_error = "expired", str(e)
                 sr.finished_at, sr.calls = utcnow(), getattr(client, "calls", 0)
                 db.commit()
                 break
