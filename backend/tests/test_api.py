@@ -1,109 +1,218 @@
 import os
 import tempfile
+from datetime import date, datetime, timedelta
 
-os.environ["RD_DATABASE_URL"] = "sqlite:///" + os.path.join(tempfile.mkdtemp(), "test.db").replace("\\", "/")
+_db = os.path.join(tempfile.mkdtemp(), "test.db")
+os.environ["RD_DATABASE_URL"] = f"sqlite:///{_db}"
+os.environ["RD_STAAH_PAUSE"] = "0"
 
-import pytest
-from fastapi.testclient import TestClient
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
 
-from app.main import app
-from app.services import DEMO_EMAIL, DEMO_PASSWORD
+from app.db import SessionLocal  # noqa: E402
+from app.main import app  # noqa: E402
+from app.models import Reservation  # noqa: E402
+from app.services import create_org_with_admin  # noqa: E402
+from app.staah import sync  # noqa: E402
+from app.staah.base import AriRow, BookingDetail, BookingInfo, BookingLine, ChannelInfo, DetailLine, RoomInfo  # noqa: E402
+from app.staah.web import parse_ari, parse_bookings, parse_detail, skeleton  # noqa: E402
 
-VIEWS = ["meta", "today", "calendar", "pace", "compset", "channels", "leak", "group", "reputation", "ota", "reports"]
-REPORTS = ["flash", "pickup", "pace", "owner", "cancel", "index", "ratelog", "schedule"]
+PW = "secret-pass-1"
+
+
+class FakeStaah:
+    """Stands in for STAAH: 2 room types (20 + 10 rooms), 3 channels, a few bookings."""
+
+    calls = 0
+
+    def __init__(self, today: date):
+        self.t = today
+
+    def close(self):
+        pass
+
+    def room_types(self):
+        return [RoomInfo("11", "Deluxe", None, 1), RoomInfo("12", "Suite", None, 2), RoomInfo("13", "Deluxe Romance", "11", 3)]
+
+    def channels(self):
+        return [ChannelInfo("19", "Booking.com"), ChannelInfo("53", "Agoda"), ChannelInfo("1", "Direct")]
+
+    def ari(self, start, days):
+        out = []
+        for i in range(days):
+            d = start + timedelta(days=i)
+            out.append(AriRow("11", "", d, rate=5999, avail=18, total_rooms=20, min_stay=2 if i == 3 else 1, stop_sell=False))
+            out.append(AriRow("12", "", d, rate=9999, avail=10, total_rooms=10))
+            out.append(AriRow("11", "77", d, rate=7499, avail=18, total_rooms=20))
+        return out
+
+    def bookings(self, a, b):
+        t = self.t
+        now = sync.utcnow()
+        rows = [
+            BookingInfo("B1", "confirmed", now - timedelta(hours=3), t + timedelta(days=2), t + timedelta(days=4), 2, "19", "Booking.com",
+                        total_amount=24000, lines=[BookingLine("11", t + timedelta(days=2), t + timedelta(days=4), 2)]),
+            BookingInfo("B2", "confirmed", now - timedelta(days=3), t + timedelta(days=2), t + timedelta(days=3), 1, "53", "Agoda",
+                        total_amount=6500, lines=[BookingLine("12", t + timedelta(days=2), t + timedelta(days=3), 1)]),
+            BookingInfo("B3", "cancelled", now - timedelta(days=5), t + timedelta(days=5), t + timedelta(days=6), 1, "53", "Agoda",
+                        modified_at=now - timedelta(hours=2), total_amount=5000, lines=[BookingLine("11", t + timedelta(days=5), t + timedelta(days=6), 1)]),
+            BookingInfo("B4", "confirmed", now - timedelta(days=20), t - timedelta(days=1), t + timedelta(days=1), 1, "1", "Direct",
+                        total_amount=11000, lines=[BookingLine("11", t - timedelta(days=1), t + timedelta(days=1), 1)]),
+        ]
+        return iter([r for r in rows if a <= r.booked_at.date() <= b])
+
+    def booking_detail(self, bid):
+        if bid == "B1":
+            return BookingDetail([DetailLine("11", "77", 2, [5500, 6500])], room_total=24000)
+        return None
 
 
 @pytest.fixture(scope="module")
-def client():
-    with TestClient(app) as c:
-        yield c
+def c():
+    with TestClient(app) as client:
+        with SessionLocal() as db:
+            create_org_with_admin(db, "Test Hotels", "Admin", "admin@lakeview.com", PW)
+            create_org_with_admin(db, "Other Group", "Other", "other@lakeview.com", PW)
+            db.commit()
+        yield client
 
 
-def auth(c, email=DEMO_EMAIL, pw=DEMO_PASSWORD):
-    r = c.post("/api/auth/login", json={"email": email, "password": pw})
+def login(c, email="admin@lakeview.com"):
+    r = c.post("/api/auth/login", json={"email": email, "password": PW})
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['token']}"}
 
 
-def test_login_required(client):
-    assert client.get("/api/hotels").status_code == 401
-    assert client.post("/api/auth/login", json={"email": DEMO_EMAIL, "password": "nope1234"}).status_code == 401
+def test_login_required_and_signup_closed(c):
+    assert c.get("/api/hotels").status_code == 401
+    assert c.post("/api/auth/signup", json={"org_name": "X Hotels", "name": "X", "email": "x@lakeview.com", "password": PW}).status_code == 403
 
 
-def test_every_screen_and_report(client):
-    h = auth(client)
-    hotels = client.get("/api/hotels", headers=h).json()
-    assert len(hotels) == 3
-    assert client.get("/api/portfolio", headers=h).status_code == 200
-    for ho in hotels:
-        for v in VIEWS:
-            r = client.get(f"/api/hotels/{ho['id']}/{v}", headers=h)
-            assert r.status_code == 200, (ho["name"], v, r.text)
-        for rep in REPORTS:
-            r = client.get(f"/api/hotels/{ho['id']}/reports/{rep}", headers=h)
-            assert r.status_code == 200, (ho["name"], rep, r.text)
-            assert r.json()["sections"]
+def test_fresh_org_has_no_hotels_and_honest_empty_pages(c):
+    h = login(c)
+    assert c.get("/api/hotels", headers=h).json() == []
+    hid = c.post("/api/hotels", headers=h, json={"name": "Lake View", "city": "Lonavala"}).json()["id"]
+    t = c.get(f"/api/hotels/{hid}/today", headers=h).json()
+    assert t["has_bookings"] is False and t["mtd"] is None or t["mtd"]["rooms"] == 0
+    assert t["cap"] is None
+    assert any(a["cta"][1].startswith("settings") for a in t["actions"])
+    for p in ("calendar", "pace", "channels", "reports/flash", "reports/pickup", "reports/cancel", "meta", "staah"):
+        r = c.get(f"/api/hotels/{hid}/{p}", headers=h)
+        assert r.status_code == 200, (p, r.text)
+    assert c.get(f"/api/hotels/{hid}/reports/flash", headers=h).json()["sections"][0]["title"] == "No bookings yet"
 
 
-def test_apply_rate_and_log(client):
-    h = auth(client)
-    hid = client.get("/api/hotels", headers=h).json()[0]["id"]
-    cal = client.get(f"/api/hotels/{hid}/calendar", headers=h).json()
-    night = next(d for d in cal["days"] if d["i"] >= 1)
-    r = client.post(f"/api/hotels/{hid}/days/{night['k']}/rate", json={"rate": 7999}, headers=h)
+def test_staah_connect_sync_and_real_numbers(c, monkeypatch):
+    h = login(c)
+    hid = c.post("/api/hotels", headers=h, json={"name": "Lagoon", "city": "Lonavala", "staah_max_id": "9999"}).json()["id"]
+    assert c.post(f"/api/hotels/{hid}/staah/sync", headers=h, json={}).status_code == 400  # not connected
+    r = c.put(f"/api/hotels/{hid}/staah", headers=h, json={"mode": "web", "token": "tok-123", "property_auth_key": "pak-456"})
+    assert r.status_code == 200
+    st = c.get(f"/api/hotels/{hid}/staah", headers=h).json()
+    assert st["connection"]["has"] == ["property_auth_key", "token"]
+    assert "tok-123" not in str(st)  # the secret never comes back
+
+    monkeypatch.setattr(sync, "client_for", lambda hotel, conn: FakeStaah(sync.local_today(hotel)))
+    r = c.post(f"/api/hotels/{hid}/staah/sync", headers=h, json={"kinds": ["setup", "ari", "bookings", "snapshot"]})
     assert r.status_code == 200, r.text
-    d = client.get(f"/api/hotels/{hid}/days/{night['k']}", headers=h).json()
-    assert d["day"]["applied"] and d["day"]["rate"] == 7999
-    log = client.get(f"/api/hotels/{hid}/reports/ratelog", headers=h).json()
-    assert "7999" in str(log)
-    assert client.post(f"/api/hotels/{hid}/days/{night['k']}/rate", json={"rate": 100}, headers=h).status_code == 400
+    runs = c.get(f"/api/hotels/{hid}/staah", headers=h).json()["runs"]
+    assert {x["kind"]: x["status"] for x in runs} == {"setup": "ok", "ari": "ok", "bookings": "ok", "snapshot": "ok"}, runs
+
+    meta = c.get(f"/api/hotels/{hid}/meta", headers=h).json()
+    assert meta["rooms"] == 30  # base rooms only, the package room is not counted twice
+
+    today = sync.local_today(type("H", (), {"timezone": "Asia/Kolkata"})())
+    t = c.get(f"/api/hotels/{hid}/today", headers=h).json()
+    n2 = next(x for x in t["next14"] if x["k"] == (today + timedelta(days=2)).isoformat())
+    assert n2["otb"] == 3 and n2["revenue"] == 2 * 5500 + 6500 and n2["bar"] == 5999 and n2["avail"] == 28
+    assert n2["p1"] == 2 and n2["p7"] == 3
+    n5 = next(x for x in t["next14"] if x["k"] == (today + timedelta(days=5)).isoformat())
+    assert n5["otb"] == 0 and n5["p1"] == -1  # cancelled 2 hours ago
+    assert t["pickup1"] == 2 * 2 - 1  # B1 two rooms × two nights, minus the cancellation
+    n3 = next(x for x in t["next14"] if x["k"] == (today + timedelta(days=3)).isoformat())
+    assert "Min 2 nights" in n3["tags"]
+
+    d = c.get(f"/api/hotels/{hid}/days/{(today + timedelta(days=2)).isoformat()}", headers=h).json()
+    assert {b["channel"] for b in d["bookings"]} == {"Booking.com", "Agoda"}
+    assert any(r["plan"] == "77" for r in d["roomtypes"])
+
+    ch = c.get(f"/api/hotels/{hid}/channels", headers=h).json()
+    bk = next(r for r in ch["rows"] if r["n"] == "Booking.com")
+    assert bk["rn"] == 4 and bk["revenue"] == 24000 and bk["comm"] is None and ch["cost_total"] is None
+    cid = next(x["id"] for x in c.get(f"/api/hotels/{hid}/channel-settings", headers=h).json() if x["name"] == "Booking.com")
+    assert c.patch(f"/api/hotels/{hid}/channel-settings/{cid}", headers=h, json={"commission_pct": 0.18}).status_code == 200
+    bk = next(r for r in c.get(f"/api/hotels/{hid}/channels", headers=h).json()["rows"] if r["n"] == "Booking.com")
+    assert abs(bk["cost"] - 0.18 * 1.18) < 1e-9
+
+    flash = c.get(f"/api/hotels/{hid}/reports/flash", headers=h).json()
+    assert flash["sections"][0]["title"].startswith("Yesterday")
+    cancel = c.get(f"/api/hotels/{hid}/reports/cancel", headers=h).json()
+    tot = cancel["sections"][0]["blocks"][0]["rows"][-1]["cells"]
+    assert tot[1] == 4 and tot[2] == 1
+
+    with SessionLocal() as db:
+        cols = Reservation.__table__.columns.keys()
+        assert not any(k in cols for k in ("guest", "guest_name", "phone", "email"))
+
+    # Re-running is idempotent
+    c.post(f"/api/hotels/{hid}/staah/sync", headers=h, json={"kinds": ["bookings"]})
+    t2 = c.get(f"/api/hotels/{hid}/today", headers=h).json()
+    assert next(x for x in t2["next14"] if x["k"] == n2["k"])["otb"] == 3
 
 
-def test_apply_all_clears_alerts(client):
-    h = auth(client)
-    hid = client.get("/api/hotels", headers=h).json()[1]["id"]
-    before = client.get(f"/api/hotels/{hid}/meta", headers=h).json()["badges"]["calendar"]
-    r = client.post(f"/api/hotels/{hid}/rates/apply-recommendations", headers=h).json()
-    assert r["applied"] == before
-    assert client.get(f"/api/hotels/{hid}/meta", headers=h).json()["badges"]["calendar"] == 0
+def test_settings_budget_events_and_isolation(c):
+    h = login(c)
+    hid = c.get("/api/hotels", headers=h).json()[0]["id"]
+    m = date.today().strftime("%Y-%m")
+    assert c.put(f"/api/hotels/{hid}/budgets", headers=h, json=[{"month": m, "occ": 0.7, "adr": 6000}]).status_code == 200
+    assert c.get(f"/api/hotels/{hid}/today", headers=h).json()["budget"] == {"occ": 0.7, "adr": 6000}
+    e = c.post(f"/api/hotels/{hid}/events", headers=h, json={"name": "Diwali", "date_from": "2027-11-07", "date_to": "2027-11-09"})
+    assert e.status_code == 200
+    assert c.patch(f"/api/hotels/{hid}", headers=h, json={"floor": 9000, "ceiling": 5000}).status_code == 400
+    assert c.patch(f"/api/hotels/{hid}", headers=h, json={"floor": 3500, "ceiling": 15000}).json()["floor"] == 3500
+    assert len(c.get(f"/api/hotels/{hid}/audit", headers=h).json()) >= 3
+    o = login(c, "other@lakeview.com")
+    assert c.get(f"/api/hotels/{hid}/today", headers=o).status_code == 404
+    assert c.get("/api/hotels", headers=o).json() == []
 
 
-def test_review_and_group(client):
-    h = auth(client)
-    hid = client.get("/api/hotels", headers=h).json()[0]["id"]
-    rep = client.get(f"/api/hotels/{hid}/reputation", headers=h).json()
-    pending = [r for r in rep["reviews"] if r["status"] == "pending"]
-    r = client.post(f"/api/hotels/{hid}/reviews/{pending[0]['id']}/approve", json={"reply": "Thank you"}, headers=h)
-    assert r.status_code == 200
-    assert client.get(f"/api/hotels/{hid}/reputation", headers=h).json()["pending"] == len(pending) - 1
-    g = client.get(f"/api/hotels/{hid}/group", headers=h).json()
-    body = {**g["input"], "rate": 9000}
-    r = client.put(f"/api/hotels/{hid}/group", json=body, headers=h)
-    assert r.status_code == 200 and r.json()["input"]["rate"] == 9000
+def test_owner_cannot_change_settings(c):
+    h = login(c)
+    hid = c.get("/api/hotels", headers=h).json()[0]["id"]
+    assert c.post("/api/team", headers=h, json={"name": "Owner", "email": "owner@lakeview.com", "password": PW, "role": "owner", "hotel_ids": [hid]}).status_code == 200
+    o = login(c, "owner@lakeview.com")
+    assert c.get(f"/api/hotels/{hid}/today", headers=o).status_code == 200
+    assert c.patch(f"/api/hotels/{hid}", headers=o, json={"floor": 1000}).status_code == 403
+    assert c.put(f"/api/hotels/{hid}/staah", headers=o, json={"mode": "web", "token": "x", "property_auth_key": "y"}).status_code == 403
 
 
-def test_owner_sees_only_own_hotel_and_cannot_price(client):
-    h = auth(client, "owner@revenuedesk.app")
-    hotels = client.get("/api/hotels", headers=h).json()
-    assert len(hotels) == 1
-    hid = hotels[0]["id"]
-    cal = client.get(f"/api/hotels/{hid}/calendar", headers=h).json()
-    night = next(d for d in cal["days"] if d["i"] >= 1)
-    assert client.post(f"/api/hotels/{hid}/days/{night['k']}/rate", json={"rate": 7999}, headers=h).status_code == 403
-    assert client.get(f"/api/hotels/{hid + 1}/today", headers=h).status_code == 404
-    assert client.get("/api/team", headers=h).status_code == 403
+# ------------------------------------------------------------------ STAAH parsers
+def test_parse_ari_shapes():
+    data = {"deals_data": {
+        "_101": {"2026-12-21": {"rate": "5,999", "avail": "12", "totalRooms": "64", "minStay": "2", "closeForArrival": "Y", "stopSell": "N"}},
+        "101_9": [{"date": "2026-12-21", "rate": 7499, "avail": 12}],
+        "row": {"_101": "Deluxe::0::undefined::EP::::64"},
+        "masterRateId": {"x": 1}}}
+    rows = {(r.staah_room_id, r.rate_plan_id): r for r in parse_ari(data)}
+    base = rows[("101", "")]
+    assert base.rate == 5999 and base.avail == 12 and base.total_rooms == 64 and base.min_stay == 2 and base.cta and not base.stop_sell
+    assert rows[("101", "9")].rate == 7499 and rows[("101", "9")].total_rooms is None
 
 
-def test_signup_creates_isolated_org(client):
-    r = client.post("/api/auth/signup", json={"org_name": "Lakeview Hotels", "name": "Asha", "email": "asha@lakeview.com", "password": "secret123"})
-    assert r.status_code == 200, r.text
-    h = {"Authorization": f"Bearer {r.json()['token']}"}
-    mine = client.get("/api/hotels", headers=h).json()
-    demo = client.get("/api/hotels", headers=auth(client)).json()
-    assert len(mine) == 3 and not {x["id"] for x in mine} & {x["id"] for x in demo}
-    assert client.get(f"/api/hotels/{demo[0]['id']}/today", headers=h).status_code == 404
-    r = client.post("/api/team", json={"name": "GM", "email": "gm@lakeview.com", "password": "secret123", "role": "gm", "hotel_ids": [mine[0]["id"]]}, headers=h)
-    assert r.status_code == 200
-    r = client.post("/api/hotels", json={"name": "Lakeview Annex", "city": "Nainital", "template": "aravali"}, headers=h)
-    assert r.status_code == 200
-    assert len(client.get("/api/hotels", headers=h).json()) == 4
+def test_parse_bookings_drops_guest_data():
+    data = {"totalRecord": 1, "totProductPage": 1, "GetBookings": {"7374001": {
+        "bm_bookingsId": "7374001", "bm_channelId": "53", "bm_channelName": "Agoda", "bm_channelRefId": "AG-1",
+        "bm_createDate": "2026-12-20 10:15:00", "bm_lastupdated": "2026-12-20 10:15:00",
+        "bm_bookings_checkIn": "2026-12-24", "bm_bookings_checkOut": "2026-12-26", "bm_roomId": "101|102", "bm_rooms": "1|2",
+        "bm_totalAmt": "21000.00", "bm_currencyCode": "INR", "bm_status": "C", "guestName": "Real Person", "guestPhone": "9999999999"}}}
+    (b,) = parse_bookings(data)
+    assert b.status == "confirmed" and b.rooms == 3 and b.total_amount == 21000 and b.arrival == date(2026, 12, 24)
+    assert [ln.staah_room_id for ln in b.lines] == ["101", "102"]
+    assert "Real Person" not in str(b.__dict__) and "9999999999" not in str(b.__dict__)
+
+
+def test_parse_detail_and_skeleton():
+    d = parse_detail({"roomidandpackageidrows": [{"roomId": 101, "ratePlanId": 9, "rooms": "2", "baseRate": "5000:5500"}], "RoomTotal": "21000"})
+    assert d.lines[0].nightly == [5000, 5500] and d.lines[0].rooms == 2 and d.room_total == 21000
+    sk = skeleton({"guestName": "Real Person", "email": "a@b.com", "phone": "9876543210", "status": "C", "date": "2026-12-21", "n": 5})
+    assert sk == {"guestName": "<text 11>", "email": "<text 7>", "phone": "<text 10>", "status": "C", "date": "2026-12-21", "n": 5}

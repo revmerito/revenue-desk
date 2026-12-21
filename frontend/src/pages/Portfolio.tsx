@@ -4,9 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useToast } from "../lib/toast";
-import { fmtLong, lakh, pct } from "../lib/format";
+import { lakh, pctN, sgn } from "../lib/format";
 import type { Hotel, PortfolioData } from "../lib/types";
-import { Pill, Q, Topbar } from "../components/Ui";
+import { FreshChip, Pill, Q, Topbar } from "../components/Ui";
 
 export default function Portfolio() {
   const q = useQuery({ queryKey: ["portfolio"], queryFn: () => api.get<PortfolioData>("/portfolio") });
@@ -16,48 +16,55 @@ export default function Portfolio() {
     <Q q={q}>
       {(d) => {
         const rows = d.rows;
-        const sum = (f: (s: PortfolioData["rows"][number]["summary"]) => number) => rows.reduce((a, r) => a + f(r.summary), 0);
+        const rooms = rows.reduce((a, r) => a + (r.summary.cap ?? 0), 0);
         return (
           <>
-            <Topbar right={fmtLong(d.business_date)} />
+            <Topbar right={user?.org.name} />
             <div className="head">
               <div>
                 <h1>All hotels</h1>
-                <p>Every property you manage, and where the money is waiting today</p>
+                <p>Every property you manage, on live data from its channel manager</p>
               </div>
             </div>
-            <div className="grid kpis">
-              <div className="panel kpi"><div className="label">Properties</div><div className="val">{rows.length}</div><div className="cmp"><span>{sum((s) => s.cap)} rooms in total</span></div></div>
-              <div className="panel kpi"><div className="label">Price alerts · next 30 days</div><div className="val">{sum((s) => s.alerts)}</div><div className="cmp"><span>across all hotels</span></div></div>
-              <div className="panel kpi"><div className="label">Estimated upside</div><div className="val up">+{lakh(sum((s) => s.upside))}</div><div className="cmp"><span>if underpriced dates are fixed</span></div></div>
-              <div className="panel kpi"><div className="label">Left on the table · 90 days</div><div className="val down">{lakh(sum((s) => s.leak))}</div><div className="cmp"><span>across all hotels</span></div></div>
-            </div>
-            <div className="panel">
-              <div className="tbl-wrap">
-                <table>
-                  <thead>
-                    <tr><th>Hotel</th><th className="l">Type</th><th>Rooms</th><th>Occ next 7 days</th><th>Left on table, 90 days</th><th>Price alerts</th><th>Est. upside</th><th>Parity issues</th><th>Reviews waiting</th><th></th></tr>
-                  </thead>
-                  <tbody>
-                    {rows.map(({ hotel: h, summary: s }) => (
-                      <tr key={h.id}>
-                        <td><b>{h.name}</b><div className="note">{h.city}</div></td>
-                        <td className="l">{h.kind}</td>
-                        <td>{s.cap}</td>
-                        <td>{pct(s.occ7)}</td>
-                        <td className="down"><b>{lakh(s.leak)}</b></td>
-                        <td>{s.alerts ? <Pill tone="bad">{s.alerts}</Pill> : <Pill>0</Pill>}</td>
-                        <td>+{lakh(s.upside)}</td>
-                        <td>{s.parity ? <Pill tone="bad">{s.parity}</Pill> : <Pill>0</Pill>}</td>
-                        <td>{s.reviews ? <Pill tone="warn">{s.reviews}</Pill> : <Pill>0</Pill>}</td>
-                        <td><button className="btn small primary" onClick={() => nav(`/h/${h.id}/today`)}>Open</button></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            {rows.length === 0 ? (
+              <div className="empty">
+                <h2>No hotels yet</h2>
+                <p>Add your first hotel below, then connect STAAH on its Data sources tab.</p>
               </div>
-              <p className="note">One login for the revenue manager. Each hotel's owner sees only their own property.</p>
-            </div>
+            ) : (
+              <>
+                <div className="grid kpis">
+                  <div className="panel kpi"><div className="label">Properties</div><div className="val">{rows.length}</div><div className="cmp"><span>{rooms ? `${rooms} rooms` : "room counts not set"}</span></div></div>
+                  <div className="panel kpi"><div className="label">Room revenue · month to date</div><div className="val">{lakh(rows.reduce((a, r) => a + r.summary.mtd_revenue, 0))}</div><div className="cmp"><span>all hotels</span></div></div>
+                  <div className="panel kpi"><div className="label">Pickup · last 24 hours</div><div className="val">{rows.reduce((a, r) => a + r.summary.pickup1, 0)} RN</div><div className="cmp"><span>net of cancellations</span></div></div>
+                  <div className="panel kpi"><div className="label">Connected to STAAH</div><div className="val">{rows.filter((r) => r.summary.freshness.connected).length}/{rows.length}</div><div className="cmp"><span>hotels</span></div></div>
+                </div>
+                <div className="panel">
+                  <div className="tbl-wrap">
+                    <table>
+                      <thead>
+                        <tr><th>Hotel</th><th>Rooms</th><th>Occ next 7 nights</th><th>MTD occ</th><th>MTD revenue</th><th>Pickup 24h</th><th className="l">Data</th><th>Setup</th><th></th></tr>
+                      </thead>
+                      <tbody>
+                        {rows.map(({ hotel: h, summary: s }) => (
+                          <tr key={h.id}>
+                            <td><b>{h.name}</b><div className="note">{h.city}</div></td>
+                            <td>{s.cap ?? "—"}</td>
+                            <td>{pctN(s.occ7)}</td>
+                            <td>{pctN(s.mtd_occ)}</td>
+                            <td>{lakh(s.mtd_revenue)}</td>
+                            <td>{sgn(s.pickup1)}{s.pickup1}</td>
+                            <td className="l"><FreshChip f={s.freshness} /></td>
+                            <td>{s.gaps ? <Pill tone="warn">{s.gaps} to do</Pill> : <Pill tone="good">done</Pill>}</td>
+                            <td><button className="btn small primary" onClick={() => nav(`/h/${h.id}/today`)}>Open</button></td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
             {user?.can.team && <AddHotel />}
           </>
         );
@@ -70,30 +77,26 @@ function AddHotel() {
   const qc = useQueryClient();
   const toast = useToast();
   const nav = useNavigate();
-  const templates = useQuery({ queryKey: ["templates"], queryFn: () => api.get<{ id: string; label: string; example: string }[]>("/templates") });
-  const [f, setF] = useState({ name: "", city: "", template: "aravali" });
+  const [f, setF] = useState({ name: "", city: "", kind: "", staah_max_id: "", staah_property_id: "" });
   const add = useMutation({
-    mutationFn: () => api.post<Hotel>("/hotels", f),
+    mutationFn: () => api.post<Hotel>("/hotels", { ...f, staah_max_id: f.staah_max_id || null, staah_property_id: f.staah_property_id || null }),
     onSuccess: (h) => {
       toast(`${h.name} added`);
       qc.invalidateQueries({ queryKey: ["hotels"] });
       qc.invalidateQueries({ queryKey: ["portfolio"] });
-      nav(`/h/${h.id}/today`);
+      nav(`/h/${h.id}/settings?tab=sources`);
     },
     onError: (e: Error) => toast(e.message),
   });
   return (
     <div className="panel">
-      <h2>Add a hotel <small>starts on sample data until its PMS is connected</small></h2>
+      <h2>Add a hotel <small>starts empty; numbers appear once its STAAH data is synced</small></h2>
       <form className="form" onSubmit={(e) => { e.preventDefault(); add.mutate(); }}>
         <label className="field">Hotel name<input required minLength={2} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
         <label className="field">City<input required minLength={2} value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} /></label>
-        <label className="field">
-          Type
-          <select value={f.template} onChange={(e) => setF({ ...f, template: e.target.value })}>
-            {(templates.data ?? []).map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
-          </select>
-        </label>
+        <label className="field">Type<input placeholder="e.g. resort, 4 star" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })} /></label>
+        <label className="field">STAAH Max ID<input placeholder="e.g. 7374" value={f.staah_max_id} onChange={(e) => setF({ ...f, staah_max_id: e.target.value })} /></label>
+        <label className="field">STAAH property ID<input placeholder="optional" value={f.staah_property_id} onChange={(e) => setF({ ...f, staah_property_id: e.target.value })} /></label>
         <div className="field" style={{ justifyContent: "flex-end" }}>
           <button className="btn primary" disabled={add.isPending}>Add hotel</button>
         </div>

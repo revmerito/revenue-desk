@@ -7,3 +7,4 @@ frontend/node_modules/
 frontend/dist/
 STAAH_API_MAP.md
 frontend/*.tsbuildinfo
+backend/probe/

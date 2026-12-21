@@ -3,6 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..auth import ROLES, current_user, hash_password, make_token, permissions, require, verify_password
+from ..config import get_settings
 from ..db import get_db
 from ..models import Hotel, User
 from ..schemas import LoginIn, MemberIn, MemberPatch, SignupIn
@@ -23,6 +24,8 @@ def session_out(u: User) -> dict:
 
 @router.post("/auth/signup")
 def signup(body: SignupIn, db: Session = Depends(get_db)):
+    if not get_settings().allow_signup:
+        raise HTTPException(403, "Sign-up is closed. Ask your admin for an account.")
     if db.scalar(select(User).where(User.email == body.email.lower())):
         raise HTTPException(409, "An account with this email already exists")
     user = create_org_with_admin(db, body.org_name, body.name, body.email, body.password)

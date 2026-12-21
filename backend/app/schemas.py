@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, EmailStr, Field
 
 
@@ -32,33 +34,57 @@ class MemberPatch(BaseModel):
 class HotelIn(BaseModel):
     name: str = Field(min_length=2, max_length=200)
     city: str = Field(min_length=2, max_length=200)
-    template: str = "aravali"
+    kind: str = ""
+    timezone: str = "Asia/Kolkata"
+    staah_max_id: str | None = Field(default=None, max_length=40)
+    staah_property_id: str | None = Field(default=None, max_length=40)
 
 
 class HotelPatch(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=200)
     city: str | None = Field(default=None, min_length=2, max_length=200)
     kind: str | None = None
-    floor: int | None = Field(default=None, ge=500)
-    ceil: int | None = Field(default=None, ge=500)
+    timezone: str | None = None
+    floor: int | None = Field(default=None, ge=0)
+    ceiling: int | None = Field(default=None, ge=0)
+    staah_max_id: str | None = Field(default=None, max_length=40)
+    staah_property_id: str | None = Field(default=None, max_length=40)
 
 
-class RateIn(BaseModel):
-    rate: int
+class RoomPatch(BaseModel):
+    count: int | None = Field(default=None, ge=0, le=5000)
+    active: bool | None = None
 
 
-class GroupIn(BaseModel):
+class ChannelPatch(BaseModel):
+    commission_pct: float | None = Field(default=None, ge=0, le=0.6)
+    gst_on_commission: bool | None = None
+    clear_commission: bool = False
+
+
+class BudgetRow(BaseModel):
+    month: str = Field(pattern=r"^\d{4}-\d{2}$")
+    occ: float | None = Field(default=None, ge=0, le=1)
+    adr: float | None = Field(default=None, ge=0)
+
+
+class EventIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    arr: str
-    nights: int = Field(ge=1, le=5)
-    rooms: int = Field(ge=1)
-    rate: int = Field(ge=0)
-    fnb: int = Field(ge=0)
+    date_from: str
+    date_to: str
+    impact: Literal["low", "med", "high"] = "med"
 
 
-class ReplyIn(BaseModel):
-    reply: str = Field(min_length=1, max_length=4000)
+class StaahIn(BaseModel):
+    mode: Literal["web", "partner"]
+    # web: pasted from a logged-in STAAH session (test only)
+    token: str | None = Field(default=None, max_length=8000)
+    property_auth_key: str | None = Field(default=None, max_length=2000)
+    # partner: Third Party Partner API credentials
+    client_id: str | None = Field(default=None, max_length=500)
+    client_secret: str | None = Field(default=None, max_length=2000)
 
 
-class OtaPatch(BaseModel):
-    done: bool
+class SyncIn(BaseModel):
+    kinds: list[Literal["setup", "ari", "bookings", "history", "snapshot"]] = ["setup", "ari", "bookings"]
+    history_months: int = Field(default=0, ge=0, le=36)

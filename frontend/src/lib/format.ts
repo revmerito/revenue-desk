@@ -25,3 +25,7 @@ export function ago(iso: string) {
   if (m < 60 * 48) return "Yesterday";
   return `${Math.round(m / 1440)} days ago`;
 }
+
+/** Nullable versions: a dash when the number is not known yet. */
+export const inrN = (n: number | null | undefined) => (n == null ? "—" : inr(n));
+export const pctN = (n: number | null | undefined) => (n == null ? "—" : pct(n));

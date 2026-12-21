@@ -1,48 +1,37 @@
 import { useState } from "react";
-import { useAuth } from "../lib/auth";
-import { api, useDayDrawer, useHotel, useHotelAction, useHotelQuery } from "../lib/hotel";
+import { useDayDrawer, useHotelQuery } from "../lib/hotel";
 import { inr, pct } from "../lib/format";
 import type { CalendarData, Day } from "../lib/types";
-import { PageHead, Q } from "../components/Ui";
+import { Empty, PageHead, Q } from "../components/Ui";
 
 const bucket = (o: number) => (o < 0.45 ? 1 : o < 0.6 ? 2 : o < 0.75 ? 3 : o < 0.9 ? 4 : 5);
 const SCALE: [string, string][] = [["<45%", "d1"], ["45–60%", "d2"], ["60–75%", "d3"], ["75–90%", "d4"], ["90%+", "d5"]];
 const key = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 
 export default function Calendar() {
-  const { meta } = useHotel();
-  const { user } = useAuth();
   const q = useHotelQuery<CalendarData>("calendar");
-  const [mode, setMode] = useState<"rec" | "otb">("rec");
+  const [mode, setMode] = useState<"otb" | "p7">("otb");
   const drawer = useDayDrawer();
-  const applyAll = useHotelAction((hid) => api.post(`/hotels/${hid}/rates/apply-recommendations`));
-  const cap = meta.rooms;
-  const n = q.data?.flagged30 ?? 0;
   return (
     <>
-      <PageHead
-        title="Rate calendar"
-        sub="Forecast, current rate and recommendation for every night. Click a night for the full picture."
-        extra={user?.can.price ? (
-          <button className="btn primary" disabled={!n || applyAll.isPending} onClick={() => applyAll.mutate(undefined)}>
-            Apply {n} recommendations (next 30 days)
-          </button>
-        ) : null}
-      />
+      <PageHead title="Rate calendar" sub="On the books, rate loaded in STAAH and restrictions for every night. Click a night for the detail." />
       <div className="cal-head">
         <div className="seg" role="group" aria-label="Colour by">
-          <button aria-pressed={mode === "rec"} onClick={() => setMode("rec")}>Colour by forecast</button>
           <button aria-pressed={mode === "otb"} onClick={() => setMode("otb")}>Colour by on the books</button>
+          <button aria-pressed={mode === "p7"} onClick={() => setMode("p7")}>Colour by 7-day pickup</button>
         </div>
         <div className="scale">
-          {SCALE.map(([l, c]) => <span key={l}><i style={{ background: `var(--${c})` }} /> {l}</span>)}
+          {mode === "otb" ? SCALE.map(([l, c]) => <span key={l}><i style={{ background: `var(--${c})` }} /> {l}</span>) : <span>darker = more rooms picked up in the last 7 days</span>}
           <span><span className="evd" /> event</span>
-          <span><b className="up">↑</b>/<b className="down">↓</b> recommended rate (gap 5%+)</span>
         </div>
       </div>
       <Q q={q}>
         {(d) => {
+          if (!d.days.some((x) => x.bar != null || x.otb))
+            return <Empty title="No rates or bookings yet" text="The calendar shows what is loaded in STAAH. Connect STAAH and run a rates sync." action={["Open data sources", "settings?tab=sources"]} />;
           const byKey = Object.fromEntries(d.days.map((x) => [x.k, x])) as Record<string, Day>;
+          const maxP7 = Math.max(1, ...d.days.map((x) => x.p7));
+          const colour = (x: Day) => (mode === "otb" ? (x.occ == null ? 0 : bucket(x.occ)) : x.p7 <= 0 ? 1 : Math.min(5, 1 + Math.ceil((x.p7 / maxP7) * 4)));
           return (
             <div className="grid half">
               {d.months.map(({ y, m, label, otb }) => {
@@ -56,25 +45,22 @@ export default function Calendar() {
                       {Array.from({ length: nd }, (_, i) => {
                         const dd = i + 1, x = byKey[key(y, m, dd)];
                         if (!x) return <div className="cell past" key={dd}><div className="dn">{dd}</div></div>;
-                        if (x.i < 0)
+                        if (x.past)
                           return (
                             <div className="cell past" key={dd}>
                               <div className="dn">{dd}</div>
-                              <div className="occ">{pct(x.otb / cap)}</div>
-                              <div className="rate">{inr(x.actual_adr)} ADR</div>
+                              <div className="occ">{x.occ == null ? `${x.otb} RN` : pct(x.occ)}</div>
+                              <div className="rate">{x.adr ? `${inr(x.adr)} ADR` : ""}</div>
                             </div>
                           );
-                        const o = mode === "otb" ? x.otb / cap : x.demand;
+                        const c = colour(x);
                         return (
-                          <button className={`cell b${bucket(o)}`} key={dd} onClick={() => drawer.open(x.k)} aria-label={`${x.label}, forecast ${pct(x.demand)}`}>
+                          <button className={`cell ${c ? "b" + c : ""}`} key={dd} onClick={() => drawer.open(x.k)} aria-label={`${x.label}, ${x.otb} rooms on books`}>
                             <div className="dn"><span>{dd}</span>{x.events.length ? <span className="evd" title={x.events.join(", ")} /> : null}</div>
-                            <div className="occ">{pct(o)}</div>
-                            <div className="rate">{inr(x.rate)}</div>
-                            {x.flagged && <span className={`rec ${x.gap > 0 ? "upr" : "dnr"}`}>{x.gap > 0 ? "↑" : "↓"} {inr(x.rec)}</span>}
+                            <div className="occ">{mode === "p7" ? `+${x.p7}` : x.occ == null ? `${x.otb} RN` : pct(x.occ)}</div>
+                            <div className="rate">{x.bar != null ? inr(x.bar) : "—"}</div>
                             <div className="tags">
-                              {x.restr && <span className="t">{x.restr_applied ? "MLOS set" : "MLOS?"}</span>}
-                              {x.parity_issue && <span className="t bad">parity</span>}
-                              {x.applied && <span className="t">applied</span>}
+                              {x.tags.map((t) => <span className={`t ${t === "Stop sell" ? "bad" : ""}`} key={t}>{t}</span>)}
                             </div>
                           </button>
                         );
@@ -87,6 +73,7 @@ export default function Calendar() {
           );
         }}
       </Q>
+      <p className="note">Rate = lowest base-room rate loaded in STAAH for that night. Revenue Desk only reads from STAAH; rate changes are made in STAAH until one-click apply is switched on.</p>
     </>
   );
 }

@@ -7,6 +7,7 @@ import { HotelProvider, useDayDrawer } from "../lib/hotel";
 import { useToast } from "../lib/toast";
 import type { Hotel, Meta } from "../lib/types";
 import DayDrawer from "./DayDrawer";
+import { ago } from "../lib/format";
 
 const LAST = "rd-hotel";
 const remembered = () => {
@@ -75,11 +76,10 @@ export default function Shell() {
   };
 
   const m = meta.data;
-  const badges = m?.badges ?? {};
+  const badges: Record<string, number> = m ? { settings: m.gaps.length } : {};
   const items: { id: string; label: string; g: string; to: string }[] = [
     ...(user.can.all_hotels || list.length > 1 ? [{ id: "portfolio", label: "All hotels", g: "Portfolio", to: "/portfolio" }] : []),
     ...(hid ? HOTEL_VIEWS.map((v) => ({ ...v, to: `/h/${hid}/${v.id}` })) : []),
-    { id: "roadmap", label: "Roadmap", g: "Plan", to: "/roadmap" },
     ...(user.can.settings && hid ? [{ id: "settings", label: "Hotel settings", g: "Admin", to: `/h/${hid}/settings` }] : []),
     ...(user.can.team ? [{ id: "team", label: "Team & access", g: "Admin", to: "/team" }] : []),
   ];
@@ -127,9 +127,11 @@ export default function Shell() {
         {m && (
           <div className="hotel">
             <b>{m.name}</b>
-            {m.city} · {m.rooms} rooms · {m.kind}
+            {m.city}{m.rooms ? ` · ${m.rooms} rooms` : ""}{m.kind ? ` · ${m.kind}` : ""}
             <br />
-            Rate shop 06:00 · PMS sync 08:45
+            {m.freshness.connected
+              ? `STAAH ${m.freshness.status === "ok" ? "synced" : m.freshness.status}${m.freshness.bookings_at ? " · " + ago(m.freshness.bookings_at) : ""}`
+              : "STAAH not connected"}
           </div>
         )}
         <div className="user">

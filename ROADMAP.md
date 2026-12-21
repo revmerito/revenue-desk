@@ -3,6 +3,8 @@
 Goal: every screen and button in Revenue Desk runs on **real data from our own hotels**,
 with **no demo or sample data anywhere**.
 
+> **Status (21 Dec 2026), sprint 1 done:** demo engine, seed users, sample banner and Roadmap tab removed; first admin by CLI; settings tables (room types, channels with commission, budget, events, competitors), audit log, Alembic, encrypted credentials; STAAH clients (web session for tests, Partner API ready for its URLs) and sync (setup, rates & inventory, bookings + day-wise detail, history, nightly snapshot) with a worker; Today, Rate calendar, night drawer, Pace & pickup, Channel mix, Portfolio and 3 reports (flash, pickup, cancellations) run on synced data; Leak, Compset, Group, Reputation and OTA content show "not live yet". **Next:** first real sync against a STAAH session to verify the parsers (`app.cli probe`), then Phase 2 rate shop.
+
 This is an internal product. Our data comes from four places:
 
 1. **STAAH (channel manager), the main source.** Many of our hotels already use STAAH. STAAH Max has a built-in **Third Party Partner API** (client ID/secret, 30-minute tokens, IP allow-list, no OTP) that reads and updates availability, rates and restrictions and pulls bookings, per property or for a whole group. It is not enabled for our login yet; enabling it is the main ask to STAAH. The web app's internal endpoints (15 calls seen, 5 needed) are mapped too, but they need a person's login + OTP, so they are only for short tests. Details: [STAAH_API_MAP.md](STAAH_API_MAP.md). Hotels not on STAAH use the fallbacks below (emails, imports).

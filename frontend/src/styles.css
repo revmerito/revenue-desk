@@ -33,8 +33,10 @@ button{cursor:pointer}
 .rail .hotel b{color:var(--ink);font-size:13px;display:block}
 main{padding-block:18px 56px;padding-left:22px;padding-right:max(16px, env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:16px;min-width:0}
 .topbar{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--muted)}
-.demo{background:var(--warn-soft);border-radius:99px;padding:3px 10px;color:var(--ink)}
-.demo b{color:var(--warn)}
+.fresh{border-radius:99px;padding:3px 10px;color:var(--ink);background:var(--soft)}
+.fresh.ok{background:var(--good-soft)} .fresh.ok b{color:var(--good)}
+.fresh.warn{background:var(--warn-soft)} .fresh.warn b{color:var(--warn)}
+.fresh.bad{background:var(--bad-soft)} .fresh.bad b{color:var(--bad)}
 .head{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap}
 .head h1{font-size:21px}
 .head p{color:var(--muted);margin-top:2px}
@@ -213,3 +215,15 @@ tr.total td{font-weight:700;border-top:2px solid var(--line)}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chips label{display:flex;gap:5px;align-items:center;background:var(--soft);border-radius:99px;padding:3px 10px;font-size:12px;color:var(--ink)}
 @media print{.rail,.topbar,.rep-list,.doc-head .row,.toast{display:none!important}.app{display:block}main{padding:0}.rep-layout{display:block}.doc{border:0}}
+/* empty states and settings tabs */
+.empty{border:1px dashed var(--line);border-radius:12px;padding:28px 22px;text-align:center;background:var(--panel)}
+.empty h2{justify-content:center;margin-bottom:6px}
+.empty p{color:var(--muted);max-width:640px;margin:6px auto;font-size:13px}
+.empty ul{list-style:none;padding:0;margin:12px auto;max-width:560px;text-align:left;display:flex;flex-direction:column;gap:6px}
+.empty li{font-size:13px;background:var(--soft);border-radius:8px;padding:8px 10px}
+.empty .row{justify-content:center;margin-top:12px}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:4px}
+.tabs button{border:0;background:none;padding:8px 12px;font-size:13px;color:var(--muted);border-bottom:2px solid transparent;cursor:pointer}
+.tabs button[aria-current="true"]{color:var(--ink);border-bottom-color:var(--ink);font-weight:600}
+.inline-input{width:90px;border:1px solid var(--line);border-radius:6px;padding:4px 6px;background:var(--panel);color:var(--ink);font:inherit}
+.secret{font-family:ui-monospace,Consolas,monospace;font-size:12px}

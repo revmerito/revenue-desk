@@ -7,7 +7,6 @@ interface AuthCtx {
   user: User | null;
   ready: boolean;
   login: (email: string, password: string) => Promise<void>;
-  signup: (body: { org_name: string; name: string; email: string; password: string }) => Promise<void>;
   logout: () => void;
 }
 
@@ -43,9 +42,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(s.user);
   };
   const login = async (email: string, password: string) => start(await api.post<Session>("/auth/login", { email, password }));
-  const signup = async (body: { org_name: string; name: string; email: string; password: string }) => start(await api.post<Session>("/auth/signup", body));
 
-  return <Ctx.Provider value={{ user, ready, login, signup, logout }}>{children}</Ctx.Provider>;
+  return <Ctx.Provider value={{ user, ready, login, logout }}>{children}</Ctx.Provider>;
 }
 
 export function useAuth() {

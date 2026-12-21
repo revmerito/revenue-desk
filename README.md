@@ -1,7 +1,8 @@
 # Revenue Desk
 
-Revenue management SaaS for independent hotels. React + TypeScript frontend, FastAPI backend.
-Built from the MVP in `../revenue-desk-demo/` — same screens, same numbers (the Python engine reproduces the MVP's sample data exactly).
+Revenue management for independent hotels. React + TypeScript frontend, FastAPI backend.
+No sample data: every number comes from the hotel's channel manager (STAAH) or from settings the hotel enters.
+Screens whose data source is not built yet say so instead of showing invented numbers. Plan: [ROADMAP.md](ROADMAP.md).
 
 ## Run locally
 
@@ -10,7 +11,9 @@ Built from the MVP in `../revenue-desk-demo/` — same screens, same numbers (th
 cd backend
 python -m venv .venv
 .venv/Scripts/pip install -r requirements.txt      # Linux/Mac: .venv/bin/pip
+.venv/Scripts/python -m app.cli create-admin --org "Your group" --name "Your name" --email you@example.com
 .venv/Scripts/python -m uvicorn app.main:app --reload --port 8000
+.venv/Scripts/python -m app.worker                 # scheduled STAAH sync (separate terminal)
 
 # frontend (http://localhost:5173, proxies /api to the backend)
 cd frontend
@@ -18,49 +21,58 @@ npm install
 npm run dev
 ```
 
-Demo logins (seeded on first start):
-- `demo@revenuedesk.app` / `demo1234` — admin / revenue manager, all hotels
-- `owner@revenuedesk.app` / `demo1234` — owner, Hotel Aravali Grand only, cannot change prices
+Then: **All hotels → Add a hotel** (with its STAAH Max ID) → **Hotel settings → Data sources** → connect STAAH → **Sync now** → **Pull booking history** (12–24 months, for same-time-last-year).
 
 Tests: `cd backend && .venv/Scripts/python -m pytest -q`
+
+## STAAH connection (read only)
+
+| Mode | What | When |
+|---|---|---|
+| Partner API | STAAH's Third Party Partner API: client ID + secret, server IP on STAAH's allow-list | Production, once STAAH enables it. Endpoint URLs go in `RD_STAAH_PARTNER_*`. |
+| Web session | `Authorization` + `propertyAuthKey` headers copied from a logged-in STAAH Max browser session | Tests only: dies with the session, needs a person (login has OTP + captcha). |
+
+Revenue Desk never writes to STAAH. Booking guest names, phones, emails and cards are not stored.
+If the web-app answers change shape, `python -m app.cli probe --hotel 1` saves their structure (text values hidden) to fix the parsers in `app/staah/web.py`.
 
 ## Configuration (backend env vars, or `backend/.env`)
 
 | Var | Default | Notes |
 |---|---|---|
-| `RD_DATABASE_URL` | `sqlite:///./revenue_desk.db` | Use Postgres in production, e.g. `postgresql+psycopg://...` |
+| `RD_DATABASE_URL` | `sqlite:///./revenue_desk.db` | Production: `postgresql+psycopg://...`, then `alembic upgrade head` |
+| `RD_AUTO_CREATE_TABLES` | `true` | Set `false` when using Alembic migrations |
 | `RD_JWT_SECRET` | dev value | **Set a long random secret in production** |
+| `RD_SECRET_KEY` | derived from JWT secret | Fernet key for stored channel-manager credentials |
 | `RD_CORS_ORIGINS` | `http://localhost:5173,...` | Comma separated |
-| `RD_BUSINESS_DATE` | `2026-11-17` | The sample-data engine is anchored to this date |
-| `RD_SEED_DEMO` | `true` | Creates the demo org and users on startup |
+| `RD_ALLOW_SIGNUP` | `false` | Internal tool: admins create accounts |
+| `RD_STAAH_PARTNER_BASE`, `_TOKEN_PATH`, `_ARI_PATH`, `_BOOKINGS_PATH` | empty | From STAAH's Partner API page once enabled |
+| `RD_STAAH_PAUSE` | `0.6` | Seconds between STAAH calls |
+| `RD_STAAH_ARI_DAYS` | `120` | Nights of rates/inventory read ahead |
 
 ## Structure
 
 ```
 backend/app
-  engine/core.py      per-hotel model: demand, compset, recommendations, history, leaks
-  engine/views.py     one payload per screen
-  engine/reports.py   8 reports as structured documents (rendered + CSV export)
-  hotel_templates.py  the 3 MVP properties, used as templates for new hotels
-  models.py           orgs, users, hotels, rate overrides, restrictions, rate log, reviews, OTA tasks
-  routers/            auth + team, hotels + all screen/action endpoints
+  staah/base.py       shapes every STAAH client returns + tolerant parsers
+  staah/web.py        web-app endpoints with a pasted session (tests)
+  staah/partner.py    Third Party Partner API (production)
+  staah/sync.py       setup, rates & inventory, bookings, history, nightly snapshot
+  analytics.py        Today, calendar, night detail, pace, channel mix, portfolio — from synced data
+  reports.py          flash, pickup, cancellations as structured documents (rendered + CSV)
+  routers/            auth + team, hotels + screens, settings + data sources
+  cli.py worker.py    admin commands, scheduled sync
+  migrations/         Alembic
 frontend/src
-  components/         Shell (nav, hotel switcher), DayDrawer, Charts, ReportView
-  pages/              Portfolio, Today, Leak, Calendar, Pace, Compset, Channels, Group,
-                      Reports, Reputation, OTA content, Roadmap, Team, Hotel settings
+  pages/              Portfolio, Today, Calendar, Pace, Channels, Reports, Hotel settings (7 tabs), Team
+                      Leak, Compset, Group, Reputation, OTA content: "not live yet" until their phase
 ```
 
 ## Roles
 
-| Role | Hotels | Change prices | Reply to reviews | Team / settings |
-|---|---|---|---|---|
-| Admin | all | yes | yes | yes |
-| Revenue manager | all | yes | yes | settings |
-| General manager | assigned | yes | yes | no |
-| Owner | assigned | no | no | no |
-| Front office | assigned | no | yes | no |
-
-## Not built yet (needs external services)
-
-PMS / channel manager / rate shop integrations (numbers are still generated sample data),
-email or WhatsApp delivery of scheduled reports, password reset emails, billing.
+| Role | Hotels | Change settings | Team |
+|---|---|---|---|
+| Admin | all | yes | yes |
+| Revenue manager | all | yes | no |
+| General manager | assigned | no | no |
+| Owner | assigned | no | no |
+| Front office | assigned | no | no |

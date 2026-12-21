@@ -1,11 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { useHotel } from "../lib/hotel";
 import { useToast } from "../lib/toast";
 import type { Hotel, User } from "../lib/types";
-import { PageHead, Pill, Q, Topbar } from "../components/Ui";
+import { Pill, Q, Topbar } from "../components/Ui";
 
 const ALL_HOTEL_ROLES = ["admin", "revenue_manager"];
 
@@ -104,48 +103,6 @@ export function Team() {
           <div className="field" style={{ justifyContent: "flex-end" }}><button className="btn primary" disabled={add.isPending}>Add person</button></div>
         </form>
         <p className="note" style={{ marginTop: 10 }}>Admin and revenue manager see every hotel. GM, owner and front office see only the hotels ticked. Admin, revenue manager and GM can change prices; front office can answer reviews.</p>
-      </div>
-    </>
-  );
-}
-
-export function Settings() {
-  const { hid, meta } = useHotel();
-  const qc = useQueryClient();
-  const toast = useToast();
-  const [f, setF] = useState({ name: meta.name, city: meta.city, kind: meta.kind, floor: meta.floor, ceil: meta.ceil });
-  useEffect(() => setF({ name: meta.name, city: meta.city, kind: meta.kind, floor: meta.floor, ceil: meta.ceil }), [meta]);
-  const save = useMutation({
-    mutationFn: () => api.patch<Hotel>(`/hotels/${hid}`, f),
-    onSuccess: () => {
-      toast("Hotel settings saved");
-      qc.invalidateQueries({ queryKey: ["hotel", hid] });
-      qc.invalidateQueries({ queryKey: ["hotels"] });
-      qc.invalidateQueries({ queryKey: ["portfolio"] });
-    },
-    onError: (e: Error) => toast(e.message),
-  });
-  return (
-    <>
-      <PageHead title="Hotel settings" sub={`${meta.name} · profile and the price limits every recommendation respects`} />
-      <div className="panel">
-        <form className="form" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
-          <label className="field">Hotel name<input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
-          <label className="field">City<input required value={f.city} onChange={(e) => setF({ ...f, city: e.target.value })} /></label>
-          <label className="field">Type<input value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })} /></label>
-          <label className="field">Price floor (₹)<input type="number" step={100} value={f.floor} onChange={(e) => setF({ ...f, floor: Number(e.target.value) })} /></label>
-          <label className="field">Price ceiling (₹)<input type="number" step={100} value={f.ceil} onChange={(e) => setF({ ...f, ceil: Number(e.target.value) })} /></label>
-          <div className="field" style={{ justifyContent: "flex-end" }}><button className="btn primary" disabled={save.isPending}>Save</button></div>
-        </form>
-      </div>
-      <div className="panel">
-        <h2>Room types <small>higher room types follow the base room with a fixed difference</small></h2>
-        <div className="tbl-wrap">
-          <table>
-            <thead><tr><th>Room type</th><th>Rooms</th><th>Difference to base</th></tr></thead>
-            <tbody>{meta.roomtypes.map((r) => <tr key={r.name}><td>{r.name}</td><td>{r.cap}</td><td>{r.diff ? `+₹${r.diff.toLocaleString("en-IN")}` : "Base"}</td></tr>)}</tbody>
-          </table>
-        </div>
       </div>
     </>
   );

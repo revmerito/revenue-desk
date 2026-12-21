@@ -1,15 +1,15 @@
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { useAuth } from "./lib/auth";
 import Shell from "./components/Shell";
-import { Login, Signup } from "./pages/Auth";
+import { Login } from "./pages/Auth";
 import Portfolio from "./pages/Portfolio";
 import Today from "./pages/Today";
 import Calendar from "./pages/Calendar";
 import { Channels, Compset, Group, Leak, Pace } from "./pages/Revenue";
 import Reports from "./pages/Reports";
 import { Content, Reputation } from "./pages/Guests";
-import Roadmap from "./pages/Roadmap";
-import { Settings, Team } from "./pages/Admin";
+import { Team } from "./pages/Admin";
+import Settings from "./pages/Settings";
 
 const VIEWS: Record<string, () => JSX.Element> = {
   today: Today,
@@ -37,11 +37,9 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
-      <Route path="/signup" element={<Signup />} />
       <Route element={<Shell />}>
         <Route path="/" element={null} />
         <Route path="/portfolio" element={<Portfolio />} />
-        <Route path="/roadmap" element={<Roadmap />} />
         <Route path="/team" element={<Team />} />
         <Route path="/h/:hid/:view" element={<HotelView />} />
       </Route>

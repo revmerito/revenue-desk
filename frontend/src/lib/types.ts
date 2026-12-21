@@ -20,224 +20,202 @@ export interface Session {
   token: string;
   user: User;
 }
-export interface RoomType {
-  name: string;
-  cap: number;
-  diff: number;
-}
 export interface Hotel {
   id: number;
   name: string;
   city: string;
   kind: string;
-  template: string;
-  rooms: number;
-  roomtypes: RoomType[];
-  floor: number;
-  ceil: number;
+  timezone: string;
+  currency: string;
+  floor: number | null;
+  ceiling: number | null;
+  staah_max_id: string | null;
+  staah_property_id: string | null;
+  rooms: number | null;
+}
+export interface Freshness {
+  connected: boolean;
+  mode: "web" | "partner" | null;
+  status: "new" | "ok" | "error" | "expired" | "not_connected";
+  error: string | null;
+  ari_at: string | null;
+  bookings_at: string | null;
+  history_from: string | null;
+}
+export interface Gap {
+  key: string;
+  text: string;
+  to: string;
 }
 export interface Meta extends Hotel {
-  score: number;
-  badges: Record<string, number>;
-  business_date: string;
-  data_source: string;
+  today: string;
+  freshness: Freshness;
+  gaps: Gap[];
+  roomtypes: { name: string; count: number | null }[];
 }
 export interface Day {
   k: string;
-  i: number;
   label: string;
+  past: boolean;
   events: string[];
-  hi: boolean;
-  demand: number;
-  fc: number;
   otb: number;
-  stly: number;
+  revenue: number;
+  adr: number | null;
+  occ: number | null;
+  stly: number | null;
   p1: number;
   p7: number;
-  cur: number;
-  rec: number;
-  rate: number;
-  applied: boolean;
-  flagged: boolean;
-  gap: number;
-  restr: string | null;
-  restr_applied: boolean;
-  median: number;
-  min: number;
-  max: number;
-  actual_adr: number;
-  parity_issue: boolean;
-  impact: number;
+  bar: number | null;
+  avail: number | null;
+  tags: string[];
+  ari_synced_at: string | null;
 }
 export interface Action {
   sev: "bad" | "warn" | "info";
   title: string;
   sub: string;
-  impact: number | null;
   cta: [string, string];
 }
+export interface Period {
+  rooms: number;
+  revenue: number;
+  occ: number | null;
+  adr: number | null;
+  revpar: number | null;
+  days: number;
+}
 export interface TodayData {
-  kpis: {
-    month: string;
-    mtd_occ: number;
-    stly_occ: number;
-    bud_occ: number;
-    mtd_adr: number;
-    stly_adr: number;
-    bud_adr: number;
-    mtd_revpar: number;
-    stly_revpar: number;
-    fc_rev: number;
-    bud_rev: number;
-    pickup1: number;
-    pickup7: number;
-  };
+  month: string;
+  cap: number | null;
+  freshness: Freshness;
+  mtd: Period | null;
+  stly: Period | null;
+  budget: { occ: number | null; adr: number | null } | null;
+  pickup1: number;
+  pickup7: number;
   actions: Action[];
   next14: Day[];
-  next_month: { label: string; otb: number; stly: number };
+  next_month: { label: string; otb: number; revenue: number; stly: number | null };
+  has_bookings: boolean;
 }
 export interface CalendarData {
   months: { y: number; m: number; label: string; otb: number }[];
   days: Day[];
-  flagged30: number;
+  cap: number | null;
+  freshness: Freshness;
 }
 export interface DayDetail {
   day: Day;
   year: number;
-  context: string;
-  calc: { median: number; score_rank: number; score_rank_label: string; pos_adj: number; df: number; pace: number; pace_adj: number; floor: number; ceil: number; remaining: number };
-  roomtypes: { name: string; cap: number; otb: number; left: number; bar: number }[];
-  upgrade_note: string;
-  compset: { name: string; rate: number; score: number; me: boolean }[];
-  parity: { channel: string; rate: number; below: boolean }[] | null;
+  cap: number | null;
+  floor: number | null;
+  ceiling: number | null;
+  roomtypes: { room: string; plan: string | null; package: boolean; rate: number | null; avail: number | null; total: number | null; sold: number | null; min_stay: number | null; cta: boolean; ctd: boolean; stop_sell: boolean }[];
+  bookings: { channel: string; booked: string; lead: number; nights: number; rooms: number; rate: number | null; room: string | null; status: string }[];
 }
-export interface MonthAgg {
+export interface PaceMonth {
   label: string;
-  y: number;
-  m: number;
-  n_days: number;
   otb: number;
-  stly: number;
-  fc: number;
-  bud_rn: number;
-  bud_rev: number;
-  fc_rev: number;
-  shown: number;
-  last_day: number;
-  pace: number;
-  fc_vs_bud: number;
+  revenue: number;
+  adr: number | null;
+  occ: number | null;
+  stly: number | null;
+  stly_revenue: number | null;
+  pace: number | null;
+  budget_rn: number | null;
 }
 export interface PaceData {
-  months: MonthAgg[];
-  chart: { labels: string[]; fc: number[]; stly: number[]; otb: number[]; markers: number[] };
+  months: PaceMonth[];
+  cap: number | null;
+  chart: { labels: string[]; otb: number[]; stly: number[] | null; markers: number[] };
   pickup: { l: string; b: number; c: number }[];
   lead: { label: string; v: number }[];
-  lead_note: string;
-}
-export interface CompsetDay {
-  k: string;
-  label: string;
-  short: string;
-  demand_note: string;
-  has_event: boolean;
-  rate: number;
-  rec: number;
-  median: number;
-  min: number;
-  max: number;
-  comp: number[];
-  rank: number;
-  parity: Record<string, number>;
-}
-export interface CompsetData {
-  days: CompsetDay[];
-  hotels: { name: string; score: number }[];
-  my_score: number;
-  channels: string[];
-  roomtype: string;
-  rank_note: string;
+  lead_n: number;
+  los: { label: string; v: number }[];
+  stly_note: string | null;
 }
 export interface ChannelRow {
   n: string;
-  t: string;
-  share: number;
-  adr: number;
-  comm: number;
-  gst: number;
-  cost: number;
-  net: number;
+  channel_db_id: number | null;
+  bookings: number;
+  cancel_rate: number | null;
   rn: number;
-  claimable: boolean;
-  low_fee: boolean;
+  share: number;
+  revenue: number;
+  adr: number | null;
+  comm: number | null;
+  gst: number | null;
+  cost: number | null;
+  net: number | null;
 }
 export interface ChannelsData {
+  days: number;
   rows: ChannelRow[];
-  cost_total: number;
-  cost_share: number;
-  gst_total: number;
-  low_share: number;
-  low_names: string;
-  ota_name: string;
-  save: number;
-  direct_gain: number;
-}
-export interface GroupInput {
-  name: string;
-  arr: string;
-  nights: number;
-  rooms: number;
-  rate: number;
-  fnb: number;
-}
-export interface GroupData {
-  input: GroupInput;
-  nights: { label: string; fc: number; avail: number; disp: number; rate: number; disp_rev: number; grp_rev: number }[];
-  t_group: number;
-  fnb_profit: number;
-  t_disp: number;
-  net: number;
-  min_rate: number;
-  verdict: { tone: "good" | "warn" | "bad"; title: string; text: string };
-  options: { k: string; label: string }[];
-  cap: number;
-}
-export interface LeakData {
-  period: string;
-  nights: number;
-  total: number;
-  revenue: number;
-  parts: [string, number][];
-  cards: { amt: number; title: string; text: string }[];
-  worst: { label: string; event: string | null; type: "cheap" | "high"; story: string; rate: number; opt: number; loss: number }[];
-  by_month: { labels: string[]; cheap: number[]; high: number[] };
-}
-export interface Review {
-  id: number;
-  src: string;
-  stars: number;
-  name: string;
-  text: string;
-  status: "auto" | "pending" | "posted";
-  flag: string | null;
-  reply: string;
-  received_at: string;
-  posted_by: string | null;
-}
-export interface ReputationData {
-  reviews: Review[];
-  pending: number;
-  themes: [string, number, number][];
-  theme_note: string;
-  scores: { name: string; mine: boolean; g: number; mmt: number; bk: number; ag: number; resp: string; rt: string }[];
-}
-export interface OtaChannel {
-  name: string;
-  score: number;
-  items: { id: number; label: string; done: boolean }[];
+  gross: number;
+  rn: number;
+  cost_total: number | null;
+  cost_share: number | null;
+  gst_total: number | null;
+  missing_commission: string[];
 }
 export interface PortfolioData {
-  business_date: string;
-  rows: { hotel: Hotel; summary: { leak: number; alerts: number; upside: number; occ7: number; reviews: number; parity: number; cap: number } }[];
+  rows: { hotel: Hotel; summary: { cap: number | null; occ7: number | null; pickup1: number; mtd_revenue: number; mtd_occ: number | null; freshness: Freshness; gaps: number } }[];
+}
+export interface RoomSetting {
+  id: number;
+  staah_room_id: string;
+  name: string;
+  parent: string | null;
+  count: number | null;
+  active: boolean;
+}
+export interface ChannelSetting {
+  id: number;
+  staah_channel_id: string;
+  name: string;
+  enabled: boolean;
+  commission_pct: number | null;
+  gst_on_commission: boolean;
+}
+export interface BudgetRow {
+  month: string;
+  occ: number | null;
+  adr: number | null;
+}
+export interface EventRow {
+  id: number;
+  name: string;
+  date_from: string;
+  date_to: string;
+  impact: "low" | "med" | "high";
+}
+export interface SyncRunRow {
+  id: number;
+  kind: string;
+  status: "running" | "ok" | "error";
+  started_at: string;
+  finished_at: string | null;
+  calls: number;
+  rows: number;
+  message: string | null;
+}
+export interface StaahStatus {
+  max_id: string | null;
+  property_id: string | null;
+  running: boolean;
+  connection: {
+    mode: "web" | "partner";
+    status: string;
+    last_error: string | null;
+    saved_at: string;
+    saved_by: string;
+    has: string[];
+    last_setup_at: string | null;
+    last_ari_at: string | null;
+    last_bookings_at: string | null;
+    history_from: string | null;
+  } | null;
+  runs: SyncRunRow[];
 }
 
 // ---- reports: structured documents
