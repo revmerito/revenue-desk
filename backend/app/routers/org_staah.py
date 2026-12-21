@@ -11,8 +11,8 @@ from ..crypto import seal, unseal
 from ..db import get_db
 from ..deps import audit
 from ..models import Hotel, StaahConnection, StaahSession, User
-from ..schemas import StaahImportIn, StaahIn, StaahWebLoginIn, StaahWebOtpIn
-from ..staah.auth import StaahWebAuth, token_expiry
+from ..schemas import StaahImportIn, StaahIn, StaahWebSessionIn
+from ..staah.auth import token_expiry
 from ..staah.base import StaahError
 from ..staah.sync import utcnow
 
@@ -57,41 +57,23 @@ def status(user: User = Depends(current_user), db: Session = Depends(get_db)):
                         "connected": h.id in linked} for h in hotels]}
 
 
-@router.post("/login")
-def login(body: StaahWebLoginIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Group login. One STAAH account that can see the whole group signs in once."""
-    require(user, SETTINGS_ROLES, "connect STAAH")
-    cl = StaahWebAuth(get_settings().staah_web_base, pause=get_settings().staah_pause)
-    try:
-        res = cl.login(body.property_id.strip(), body.username.strip(), body.password, body.captcha)
-    except StaahError as e:
-        raise HTTPException(400, str(e))
-    finally:
-        cl.close()
-    if res["token"]:
-        _store(db, user, "web", {"token": res["token"], "property_auth_key": res["property_auth_key"] or ""})
-        audit(db, user, "staah.group_login", otp=False)
-        db.commit()
-        return {"status": "connected", "message": "Logged in to STAAH for the group. Now discover your properties."}
-    audit(db, user, "staah.group_login", otp=True)
-    db.commit()
-    return {"status": "otp_required", "otp_token": res["otp_token"], "property_auth_key": res["property_auth_key"]}
+@router.put("/web")
+def web_session(body: StaahWebSessionIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Store one pasted superadmin / group session for the whole group.
 
-
-@router.post("/login/otp")
-def login_otp(body: StaahWebOtpIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    Revenue Desk cannot log in to STAAH itself (STAAH's login needs a reCAPTCHA tied to
+    its own domain). A person logs in on v2.staah.net, copies the request headers
+    (Authorization, and propid / propertyAuthKey if present) and pastes them here. The
+    token is shared by every hotel; each hotel still needs its own propid (set on the
+    Property tab, or filled by Discover). Read only; the password is never seen."""
     require(user, SETTINGS_ROLES, "connect STAAH")
-    cl = StaahWebAuth(get_settings().staah_web_base, pause=get_settings().staah_pause)
-    try:
-        res = cl.verify_otp(body.otp.strip(), body.otp_token)
-    except StaahError as e:
-        raise HTTPException(400, str(e))
-    finally:
-        cl.close()
-    _store(db, user, "web", {"token": res["token"], "property_auth_key": res["property_auth_key"] or body.property_auth_key or ""})
-    audit(db, user, "staah.group_login_otp")
+    secret = {"token": body.token.strip(), "property_auth_key": (body.property_auth_key or "").strip()}
+    if body.propid:
+        secret["propid"] = body.propid.strip()
+    _store(db, user, "web", secret)
+    audit(db, user, "staah.web_session")
     db.commit()
-    return {"status": "connected", "message": "Logged in to STAAH for the group. Now discover your properties."}
+    return {"status": "connected", "message": "STAAH session saved for the group. Now discover your properties."}
 
 
 @router.put("/partner")

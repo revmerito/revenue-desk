@@ -186,59 +186,42 @@ def test_owner_cannot_change_settings(c):
     assert c.put(f"/api/hotels/{hid}/staah", headers=o, json={"mode": "web", "token": "x", "propid": "y"}).status_code == 403
 
 
-def _fake_auth(monkeypatch, *, otp=False, captcha=False):
-    from app.routers import org_staah
-    from app.staah.base import StaahAuthError
-
-    class FakeAuth:
-        def __init__(self, *a, **k):
-            pass
-
-        def close(self):
-            pass
-
-        def login(self, property_id, username, password, cap=None):
-            if captcha:
-                raise StaahAuthError("STAAH asked for its reCAPTCHA. ... use the Partner API instead.")
-            assert password == "my-staah-pass"  # forwarded, never stored
-            if otp:
-                return {"token": None, "otp_token": "otp-handle-1", "propid": None, "property_auth_key": None, "otp_required": True, "status": 200, "shape": {}}
-            return {"token": "grp-tok", "otp_token": None, "propid": None, "property_auth_key": None, "otp_required": False, "status": 200, "shape": {}}
-
-        def verify_otp(self, o, otp_token):
-            assert o == "123456" and otp_token == "otp-handle-1"
-            return {"token": "grp-tok", "otp_token": None, "propid": None, "property_auth_key": "pak", "status": 200, "shape": {}}
-
-    monkeypatch.setattr(org_staah, "StaahWebAuth", FakeAuth)
+def _paste_session(c, h, token="grp-tok", propid=None, pak=None):
+    body = {"token": token}
+    if propid:
+        body["propid"] = propid
+    if pak:
+        body["property_auth_key"] = pak
+    r = c.put("/api/staah/web", headers=h, json=body)
+    assert r.status_code == 200, r.text
+    return r
 
 
-def test_group_login_otp_and_captcha(c, monkeypatch):
-    """One STAAH login for the whole group, with the OTP step; the password never comes back."""
+def test_in_app_login_endpoints_are_gone(c):
+    """The email/password/OTP STAAH login cannot work (reCAPTCHA) and has been removed."""
     h = login(c)
-    _fake_auth(monkeypatch, captcha=True)
-    r = c.post("/api/staah/login", headers=h, json={"property_id": "778", "username": "u", "password": "my-staah-pass"})
-    assert r.status_code == 400 and "Partner API" in r.json()["detail"]
+    assert c.post("/api/staah/login", headers=h, json={"username": "u", "password": "p"}).status_code == 404
+    assert c.post("/api/staah/login/otp", headers=h, json={"otp": "1", "otp_token": "x"}).status_code == 404
 
-    _fake_auth(monkeypatch, otp=True)
-    r = c.post("/api/staah/login", headers=h, json={"property_id": "778", "username": "grp.admin", "password": "my-staah-pass"})
-    assert r.json()["status"] == "otp_required" and r.json()["otp_token"] == "otp-handle-1"
-    assert c.get("/api/staah", headers=h).json()["session"] is None  # nothing stored before OTP
-    r = c.post("/api/staah/login/otp", headers=h, json={"otp": "123456", "otp_token": "otp-handle-1"})
-    assert r.json()["status"] == "connected"
+
+def test_group_web_session_paste(c):
+    """An admin pastes one superadmin session for the whole group; the token never comes back."""
+    h = login(c)
+    assert c.get("/api/staah", headers=h).json()["session"] is None  # nothing stored yet
+    _paste_session(c, h, token="grp-tok", pak="pak")
     st = c.get("/api/staah", headers=h).json()
     assert st["session"]["mode"] == "web" and "token" in st["session"]["has"]
-    assert "grp-tok" not in str(st) and "my-staah-pass" not in str(st)
+    assert "grp-tok" not in str(st)  # the pasted token is never returned
+    # replacing it (a fresh login after expiry) just overwrites the one session
+    _paste_session(c, h, token="grp-tok-2")
+    assert len(c.get("/api/staah", headers=h).json()["session"]["has"]) >= 1
 
 
-def test_group_login_direct_covers_many_properties(c, monkeypatch):
-    """One login token is shared; discover/import creates hotels and links them with their propid."""
+def test_group_session_covers_many_properties(c, monkeypatch):
+    """One pasted token is shared; discover/import creates hotels and links them with their propid."""
     h = login(c)
-    _fake_auth(monkeypatch, otp=False)
-    assert c.post("/api/staah/login", headers=h, json={"property_id": "", "username": "grp.admin", "password": "my-staah-pass"}).json()["status"] == "connected"
+    _paste_session(c, h, token="grp-tok")
 
-    from app.routers import org_staah
-    monkeypatch.setattr(org_staah, "list_properties", lambda base, token, pause=0: (
-        [{"max_id": "7374", "name": "Lagoona", "propid": "enc-7374"}, {"max_id": "8001", "name": "Seaview", "propid": "enc-8001"}], {}), raising=False)
     import app.staah.group as grp
     monkeypatch.setattr(grp, "list_properties", lambda base, token, pause=0: (
         [{"max_id": "7374", "name": "Lagoona", "propid": "enc-7374"}, {"max_id": "8001", "name": "Seaview", "propid": "enc-8001"}], {}))
@@ -261,23 +244,28 @@ def test_group_login_direct_covers_many_properties(c, monkeypatch):
         cl.close()
 
 
-def test_web_auth_reads_tokens_and_hides_values():
-    """Parser: find the token / otp handle under several key spellings, hide values in the reported shape."""
+def test_discover_reports_shape_on_miss_and_parses_confirmed_items(c, monkeypatch):
+    """list_properties unwraps the confirmed data.data.items shape and reports shape when empty."""
     import httpx
 
-    from app.staah.auth import StaahWebAuth
+    from app.staah import group as grp
+    from app.staah.base import StaahError
 
-    a = StaahWebAuth("https://x")
-    otp = a._read(httpx.Response(200, json={"data": {"otpToken": "h1"}}), step="login")
-    assert otp["otp_required"] and otp["otp_token"] == "h1"
-    done = a._read(httpx.Response(200, json={"data": {"access_token": "T", "propid": "P", "propertyAuthKey": "K"}}), step="otp")
-    assert done["token"] == "T" and done["propid"] == "P" and done["property_auth_key"] == "K"
-    from app.staah.base import StaahAuthError
+    # the confirmed admin/search/property-status reply shape: data.data.items[] of {id, name}
+    def fake_post(self, url, json=None, headers=None):
+        return httpx.Response(200, json={"data": {"data": {"items": [{"id": 7374, "name": "Lagoona"}, {"id": 8001, "name": "Seaview"}]}}})
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post)
+    rows, _shape = grp.list_properties("https://x", "tok")
+    assert {r["max_id"] for r in rows} == {"7374", "8001"} and all(r["propid"] is None for r in rows)
+
+    # nothing recognisable: raise with the response shape (keys only), not guesswork
+    monkeypatch.setattr(httpx.Client, "post", lambda self, url, json=None, headers=None: httpx.Response(200, json={"weird": {"x": 1}}))
     try:
-        a._read(httpx.Response(401, json={}), step="login")
+        grp.list_properties("https://x", "tok")
         assert False
-    except StaahAuthError:
-        pass
+    except StaahError as e:
+        assert "shape" in str(e).lower() or "weird" in str(e)
 
 
 # ------------------------------------------------------------------ STAAH parsers
@@ -356,8 +344,8 @@ def test_expired_group_login_stops_without_calling_staah_and_relogin_resumes(c, 
         assert db.query(StaahSession).filter_by(org_id=hotel.org_id).one().status == "expired"
     assert called == []  # no request went to STAAH with a dead token
 
-    _fake_auth(monkeypatch, otp=False)
-    assert c.post("/api/staah/login", headers=h, json={"username": "grp.admin", "password": "my-staah-pass"}).json()["status"] == "connected"
+    # pasting a fresh session revives the hotels that had stopped on the expired one
+    assert c.put("/api/staah/web", headers=h, json={"token": "fresh-tok"}).json()["status"] == "connected"
     with SessionLocal() as db:
         assert db.query(StaahConnection).filter_by(hotel_id=hid).one().status == "new"  # the worker picks it up again
 

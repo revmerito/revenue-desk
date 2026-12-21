@@ -30,7 +30,12 @@ Tests: `cd backend && .venv/Scripts/python -m pytest -q`
 | Mode | What | When |
 |---|---|---|
 | Partner API | STAAH's Third Party Partner API: client ID + secret, server IP on STAAH's allow-list | Production, once STAAH enables it. Endpoint URLs go in `RD_STAAH_PARTNER_*`. |
-| Web session | `Authorization` + `propertyAuthKey` headers copied from a logged-in STAAH Max browser session | Tests only: dies with the session, needs a person (login has OTP + captcha). |
+| Pasted session | `Authorization` (+ `propid`, `propertyAuthKey`) headers copied from a logged-in STAAH Max browser session | Interim web path: paste one superadmin/group session under **All hotels → Connect STAAH**; each hotel adds its own propid. Dies when the session expires — paste a fresh one. |
+
+**The in-app email/password STAAH login cannot work and has been removed.** STAAH's web login
+requires a Google reCAPTCHA token bound to STAAH's own domain, so a login driven from Revenue
+Desk's server is always rejected. A person logs in on STAAH's own site and pastes the session;
+Revenue Desk never sends a STAAH username, password or captcha anywhere.
 
 Revenue Desk never writes to STAAH. Booking guest names, phones, emails and cards are not stored.
 If the web-app answers change shape, `python -m app.cli probe --hotel 1` saves their structure (text values hidden) to fix the parsers in `app/staah/web.py`.

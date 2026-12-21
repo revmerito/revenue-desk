@@ -87,19 +87,15 @@ class StaahIn(BaseModel):
     client_secret: str | None = Field(default=None, max_length=2000)
 
 
-class StaahWebLoginIn(BaseModel):
-    property_id: str = Field(default="", max_length=120)  # blank for a group/superadmin login
-    username: str = Field(min_length=1, max_length=200)
-    password: str = Field(min_length=1, max_length=400)
-    # a reCAPTCHA token the browser produced, if the login page can supply one
-    captcha: str | None = Field(default=None, max_length=4000)
+class StaahWebSessionIn(BaseModel):
+    """One superadmin / group session pasted after logging in on STAAH's own site.
 
+    The in-app login cannot work (STAAH's login needs a reCAPTCHA bound to its own
+    domain), so a person logs in on v2.staah.net and copies the session headers here.
+    """
 
-class StaahWebOtpIn(BaseModel):
-    otp: str = Field(min_length=1, max_length=20)
-    otp_token: str = Field(min_length=1, max_length=8000)
-    # STAAH returns propid on login; carry it to the OTP step
-    propid: str | None = Field(default=None, max_length=500)
+    token: str = Field(min_length=1, max_length=8000)  # the Authorization bearer value
+    propid: str | None = Field(default=None, max_length=500)  # present on most requests
     property_auth_key: str | None = Field(default=None, max_length=2000)
 
 

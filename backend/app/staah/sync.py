@@ -45,7 +45,10 @@ def client_for(db: Session, hotel: Hotel, conn: StaahConnection) -> StaahClient:
         csec = hsec.get("client_secret") or gsec.get("client_secret", "")
         return StaahPartnerClient(s.staah_partner_base, s.staah_partner_token_path, s.staah_partner_ari_path, s.staah_partner_bookings_path,
                                   cid, csec, pause=s.staah_pause)
-    # web: token can come from the group login, propid is per hotel
+    # web: the pasted session token can come from the group session, propid is per hotel.
+    # (A superadmin token cannot call legacy/passthrough on its own and "open property"
+    # only yields a browser redirect, not a server token — see staah/group.open_property —
+    # so each hotel carries its own propid, captured from a logged-in request or Discover.)
     token = hsec.get("token") or gsec.get("token")
     if not hsec.get("token") and gsec.get("exp") and datetime.fromisoformat(gsec["exp"]) <= utcnow():
         raise StaahAuthError("The group STAAH login has expired. Sign in again on Connect STAAH.")
