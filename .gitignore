@@ -1,0 +1,9 @@
+backend/.venv/
+backend/*.db
+backend/.env
+__pycache__/
+.pytest_cache/
+frontend/node_modules/
+frontend/dist/
+STAAH_API_MAP.md
+frontend/*.tsbuildinfo
