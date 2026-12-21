@@ -169,11 +169,11 @@ def staah_status(hid: int, user: User = Depends(current_user), db: Session = Dep
 def staah_save(hid: int, body: StaahIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     h = settings_hotel(hid, user, db)
     if body.mode == "web":
-        if not (body.token and body.property_auth_key):
-            raise HTTPException(400, "Paste both the session token and the propertyAuthKey")
+        if not (body.token and body.propid):
+            raise HTTPException(400, "Paste the Authorization and propid headers")
         if not h.staah_max_id:
             raise HTTPException(400, "Enter the STAAH Max ID on the Property tab first")
-        secret = {"token": body.token.strip(), "property_auth_key": body.property_auth_key.strip()}
+        secret = {"token": body.token.strip(), "propid": body.propid.strip(), "property_auth_key": (body.property_auth_key or "").strip()}
     else:
         if not (body.client_id and body.client_secret):
             raise HTTPException(400, "Enter the client ID and client secret")

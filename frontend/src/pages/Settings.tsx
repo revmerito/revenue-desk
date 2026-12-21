@@ -103,12 +103,12 @@ function Sources() {
     refetchInterval: (qq) => (qq.state.data?.running ? 3000 : false),
   });
   const [mode, setMode] = useState<"web" | "partner">("web");
-  const [f, setF] = useState({ token: "", property_auth_key: "", client_id: "", client_secret: "" });
+  const [f, setF] = useState({ token: "", propid: "", property_auth_key: "", client_id: "", client_secret: "" });
   const [months, setMonths] = useState(24);
   const connect = useSave(() => api.put(`/hotels/${hid}/staah`, { mode, ...f }));
   const sync = useSave((body: { kinds: string[]; history_months?: number }) => api.post(`/hotels/${hid}/staah/sync`, body));
   const disconnect = useSave(() => api.del(`/hotels/${hid}/staah`));
-  useEffect(() => { if (connect.isSuccess) setF({ token: "", property_auth_key: "", client_id: "", client_secret: "" }); }, [connect.isSuccess]);
+  useEffect(() => { if (connect.isSuccess) setF({ token: "", propid: "", property_auth_key: "", client_id: "", client_secret: "" }); }, [connect.isSuccess]);
   return (
     <Q q={q}>
       {(s) => {
@@ -153,10 +153,11 @@ function Sources() {
                 </div>
                 {mode === "web" ? (
                   <>
-                    <p className="note">For testing until STAAH enables the Partner API. Log in to STAAH Max in your browser, open DevTools → Network, click any request to <code>max-api.staah.net</code> and copy two request headers: <b>Authorization</b> and <b>propertyAuthKey</b>. They stop working when that STAAH session ends. Revenue Desk only reads with them.</p>
+                    <p className="note">For testing until STAAH enables the Partner API. Log in to STAAH Max in your browser, open DevTools → Network, click any request to <code>max-api.staah.net</code> and copy the request headers <b>authorization</b> (the whole "Bearer …" value) and <b>propid</b>, plus <b>propertyAuthKey</b> if that request has it. The token lasts about 24 hours. They stop working when that STAAH session ends. Revenue Desk only reads with them.</p>
                     <form className="form" onSubmit={(e) => { e.preventDefault(); connect.mutate(undefined); }}>
                       <label className="field" style={{ gridColumn: "1/-1" }}>Authorization header<input className="secret" type="password" autoComplete="off" required value={f.token} onChange={(e) => setF({ ...f, token: e.target.value })} /></label>
-                      <label className="field" style={{ gridColumn: "1/-1" }}>propertyAuthKey header<input className="secret" type="password" autoComplete="off" required value={f.property_auth_key} onChange={(e) => setF({ ...f, property_auth_key: e.target.value })} /></label>
+                      <label className="field" style={{ gridColumn: "1/-1" }}>propid header<input className="secret" type="password" autoComplete="off" required value={f.propid} onChange={(e) => setF({ ...f, propid: e.target.value })} /></label>
+                      <label className="field" style={{ gridColumn: "1/-1" }}>propertyAuthKey header (only if the request has one)<input className="secret" type="password" autoComplete="off" value={f.property_auth_key} onChange={(e) => setF({ ...f, property_auth_key: e.target.value })} /></label>
                       <div className="field" style={{ justifyContent: "flex-end" }}><button className="btn primary" disabled={connect.isPending || !meta.staah_max_id}>Save connection</button></div>
                     </form>
                   </>

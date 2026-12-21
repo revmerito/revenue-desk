@@ -22,7 +22,7 @@ ARI_DAYS_PER_CALL = 14
 
 
 class StaahWebClient:
-    def __init__(self, base: str, max_id: str, token: str, property_auth_key: str, propid: str | None = None,
+    def __init__(self, base: str, max_id: str, token: str, propid: str, property_auth_key: str | None = None,
                  pause: float = 0.6, http: httpx.Client | None = None):
         self.base = base.rstrip("/")
         self.max_id = str(max_id)
@@ -30,8 +30,12 @@ class StaahWebClient:
         self.calls = 0
         auth = token if token.lower().startswith("bearer ") else f"Bearer {token}"
         self.http = http or httpx.Client(timeout=40)
-        self.headers = {"Authorization": auth, "propertyAuthKey": property_auth_key, "propid": str(propid or max_id),
-                        "Content-Type": "application/json", "Accept": "application/json", "X-Requested-With": "XMLHttpRequest"}
+        # propid is the encrypted property id the web app sends (not the plain Max ID); propertyAuthKey is not on every call
+        self.headers = {"Authorization": auth, "propid": propid, "Content-Type": "application/json",
+                        "Accept": "application/json, text/plain, */*", "X-Requested-With": "XMLHttpRequest",
+                        "Origin": "https://v2.staah.net", "Referer": "https://v2.staah.net/"}
+        if property_auth_key:
+            self.headers["propertyAuthKey"] = property_auth_key
 
     def close(self):
         self.http.close()

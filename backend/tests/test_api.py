@@ -106,10 +106,10 @@ def test_staah_connect_sync_and_real_numbers(c, monkeypatch):
     h = login(c)
     hid = c.post("/api/hotels", headers=h, json={"name": "Lagoon", "city": "Lonavala", "staah_max_id": "9999"}).json()["id"]
     assert c.post(f"/api/hotels/{hid}/staah/sync", headers=h, json={}).status_code == 400  # not connected
-    r = c.put(f"/api/hotels/{hid}/staah", headers=h, json={"mode": "web", "token": "tok-123", "property_auth_key": "pak-456"})
+    r = c.put(f"/api/hotels/{hid}/staah", headers=h, json={"mode": "web", "token": "tok-123", "propid": "pid-456"})
     assert r.status_code == 200
     st = c.get(f"/api/hotels/{hid}/staah", headers=h).json()
-    assert st["connection"]["has"] == ["property_auth_key", "token"]
+    assert st["connection"]["has"] == ["propid", "token"]
     assert "tok-123" not in str(st)  # the secret never comes back
 
     monkeypatch.setattr(sync, "client_for", lambda hotel, conn: FakeStaah(sync.local_today(hotel)))
@@ -183,7 +183,7 @@ def test_owner_cannot_change_settings(c):
     o = login(c, "owner@lakeview.com")
     assert c.get(f"/api/hotels/{hid}/today", headers=o).status_code == 200
     assert c.patch(f"/api/hotels/{hid}", headers=o, json={"floor": 1000}).status_code == 403
-    assert c.put(f"/api/hotels/{hid}/staah", headers=o, json={"mode": "web", "token": "x", "property_auth_key": "y"}).status_code == 403
+    assert c.put(f"/api/hotels/{hid}/staah", headers=o, json={"mode": "web", "token": "x", "propid": "y"}).status_code == 403
 
 
 # ------------------------------------------------------------------ STAAH parsers

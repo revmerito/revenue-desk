@@ -79,6 +79,7 @@ class StaahIn(BaseModel):
     mode: Literal["web", "partner"]
     # web: pasted from a logged-in STAAH session (test only)
     token: str | None = Field(default=None, max_length=8000)
+    propid: str | None = Field(default=None, max_length=500)
     property_auth_key: str | None = Field(default=None, max_length=2000)
     # partner: Third Party Partner API credentials
     client_id: str | None = Field(default=None, max_length=500)

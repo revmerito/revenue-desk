@@ -34,10 +34,10 @@ def local_today(hotel: Hotel) -> date:
 def client_for(hotel: Hotel, conn: StaahConnection) -> StaahClient:
     s, sec = get_settings(), unseal(conn.secret)
     if conn.mode == "web":
-        if not (hotel.staah_max_id and sec.get("token") and sec.get("property_auth_key")):
-            raise StaahError("STAAH Max ID, session token and propertyAuthKey are needed")
-        return StaahWebClient(s.staah_web_base, hotel.staah_max_id, sec["token"], sec["property_auth_key"],
-                              hotel.staah_property_id or hotel.staah_max_id, pause=s.staah_pause)
+        if not (hotel.staah_max_id and sec.get("token") and sec.get("propid")):
+            raise StaahError("STAAH Max ID, the Authorization header and the propid header are needed")
+        return StaahWebClient(s.staah_web_base, hotel.staah_max_id, sec["token"], sec["propid"], sec.get("property_auth_key"),
+                              pause=s.staah_pause)
     if conn.mode == "partner":
         return StaahPartnerClient(s.staah_partner_base, s.staah_partner_token_path, s.staah_partner_ari_path, s.staah_partner_bookings_path,
                                   sec.get("client_id", ""), sec.get("client_secret", ""), pause=s.staah_pause)
