@@ -49,19 +49,25 @@ class StaahWebAuth:
             raise StaahError(f"STAAH did not answer: {e.__class__.__name__}") from e
 
     # ------------------------------------------------------------------ step 1: username + password
-    def login(self, property_id: str, username: str, password: str, captcha: str | None = None) -> dict:
-        body = {"property_id": property_id, "propertyId": property_id, "propid": property_id,
-                "username": username, "email": username, "password": password}
-        r = self._post("/auth/login", body, None, captcha)
+    def login(self, property_id: str, username: str, password: str, captcha: str | None = None, admin: bool = True) -> dict:
+        # A group / superadmin login (sees every property) uses the admin/* endpoints, confirmed from
+        # the superadmin Properties page. A single-property login would use auth/* instead.
+        base = "/admin/auth" if admin else "/auth"
+        body = {"username": username, "email": username, "password": password}
+        if not admin:
+            body |= {"property_id": property_id, "propertyId": property_id, "propid": property_id}
+        r = self._post(f"{base}/login", body, None, captcha)
         return self._read(r, step="login")
 
     # ------------------------------------------------------------------ step 2: OTP
-    def verify_otp(self, otp: str, otp_token: str) -> dict:
-        r = self._post("/auth/verify/otp", {"otp": otp, "otp_code": otp, "code": otp}, otp_token, None)
+    def verify_otp(self, otp: str, otp_token: str, admin: bool = True) -> dict:
+        base = "/admin/auth" if admin else "/auth"
+        r = self._post(f"{base}/verify/otp", {"otp": otp, "otp_code": otp, "code": otp}, otp_token, None)
         return self._read(r, step="otp")
 
-    def resend_otp(self, otp_token: str) -> None:
-        self._post("/auth/resend/otp", {}, otp_token, None)
+    def resend_otp(self, otp_token: str, admin: bool = True) -> None:
+        base = "/admin/auth" if admin else "/auth"
+        self._post(f"{base}/resend/otp", {}, otp_token, None)
 
     # ------------------------------------------------------------------ response reading
     def _read(self, r: httpx.Response, step: str) -> dict:

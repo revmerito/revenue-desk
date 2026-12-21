@@ -12,9 +12,10 @@ import httpx
 from .base import StaahAuthError, StaahError, integer, pick
 from .web import skeleton
 
-# endpoints the web app might use for the property list; tried in order
-LIST_PATHS = ["/user/properties", "/properties", "/properties/list", "/property/list", "/user/property-list"]
-MAX_KEYS = ("max_id", "maxId", "id", "property_max_id")
+# The superadmin Properties page lists every property through admin/search/property-status
+# (confirmed from the live web app, 21 Dec 2026); the rest are fallbacks.
+LIST_PATHS = ["/admin/search/property-status", "/user/properties", "/properties", "/properties/list"]
+MAX_KEYS = ("max_id", "maxId", "id", "property_max_id", "property_id")
 NAME_KEYS = ("name", "property_name", "propertyName", "hotel_name")
 PROPID_KEYS = ("propid", "propId", "encrypted_property_id", "encryptedPropertyId", "property_id", "propertyId")
 
@@ -24,11 +25,13 @@ def list_properties(base: str, token: str, pause: float = 0.6) -> tuple[list[dic
     auth = token if token.lower().startswith("bearer ") else f"Bearer {token}"
     headers = {"Authorization": auth, "Accept": "application/json, text/plain, */*", "Content-Type": "application/json",
                "Origin": "https://v2.staah.net", "Referer": "https://v2.staah.net/", "X-Requested-With": "XMLHttpRequest"}
+    # admin/search/property-status takes a filter; send a permissive one (all statuses, first page)
+    bodies = {"/admin/search/property-status": {"status": "", "search": "", "region": "", "page": 1, "limit": 500}}
     last_shape: dict = {}
     with httpx.Client(timeout=40) as http:
         for path in LIST_PATHS:
             try:
-                r = http.post(f"{base.rstrip('/')}{path}", json={}, headers=headers)
+                r = http.post(f"{base.rstrip('/')}{path}", json=bodies.get(path, {}), headers=headers)
                 if r.status_code == 405:
                     r = http.get(f"{base.rstrip('/')}{path}", headers=headers)
             except httpx.HTTPError:
