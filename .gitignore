@@ -8,3 +8,4 @@ frontend/dist/
 STAAH_API_MAP.md
 frontend/*.tsbuildinfo
 backend/probe/
+backend/LOCAL_ADMIN.txt
