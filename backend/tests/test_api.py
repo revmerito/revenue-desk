@@ -186,6 +186,104 @@ def test_owner_cannot_change_settings(c):
     assert c.put(f"/api/hotels/{hid}/staah", headers=o, json={"mode": "web", "token": "x", "propid": "y"}).status_code == 403
 
 
+def test_staah_web_login_flow(c, monkeypatch):
+    """The login form forwards to STAAH, handles the OTP step, and stores only the token."""
+    from app.staah import auth as authmod
+
+    h = login(c)
+    hid = c.post("/api/hotels", headers=h, json={"name": "Login Hotel", "city": "Lonavala", "staah_max_id": "7374"}).json()["id"]
+
+    class FakeAuth:
+        def __init__(self, *a, **k):
+            pass
+
+        def close(self):
+            pass
+
+        def login(self, property_id, username, password, captcha=None):
+            assert password == "my-staah-pass"  # forwarded, but never stored
+            return {"token": None, "otp_token": "otp-handle-1", "propid": "enc-propid", "property_auth_key": None,
+                    "otp_required": True, "status": 200, "shape": {}}
+
+        def verify_otp(self, otp, otp_token):
+            assert otp == "123456" and otp_token == "otp-handle-1"
+            return {"token": "session-tok", "otp_token": None, "propid": "enc-propid", "property_auth_key": "pak", "status": 200, "shape": {}}
+
+    monkeypatch.setattr(authmod, "StaahWebAuth", FakeAuth)
+    r = c.post(f"/api/hotels/{hid}/staah/web-login", headers=h, json={"property_id": "778", "username": "front.office", "password": "my-staah-pass"})
+    assert r.status_code == 200 and r.json()["status"] == "otp_required" and r.json()["otp_token"] == "otp-handle-1"
+    # nothing stored until the OTP is verified
+    assert c.get(f"/api/hotels/{hid}/staah", headers=h).json()["connection"] is None
+    r = c.post(f"/api/hotels/{hid}/staah/web-login/otp", headers=h, json={"otp": "123456", "otp_token": "otp-handle-1", "propid": "enc-propid"})
+    assert r.status_code == 200 and r.json()["status"] == "connected"
+    st = c.get(f"/api/hotels/{hid}/staah", headers=h).json()
+    assert st["connection"]["mode"] == "web" and set(st["connection"]["has"]) >= {"token", "propid"}
+    assert "my-staah-pass" not in str(st) and "session-tok" not in str(st)  # neither password nor token leaks back
+
+
+def test_staah_web_login_direct_token(c, monkeypatch):
+    from app.staah import auth as authmod
+
+    h = login(c)
+    hid = c.post("/api/hotels", headers=h, json={"name": "NoOtp Hotel", "city": "Lonavala", "staah_max_id": "7374"}).json()["id"]
+
+    class FakeAuth:
+        def __init__(self, *a, **k):
+            pass
+
+        def close(self):
+            pass
+
+        def login(self, property_id, username, password, captcha=None):
+            return {"token": "tok-direct", "otp_token": None, "propid": "pid", "property_auth_key": None, "otp_required": False, "status": 200, "shape": {}}
+
+    monkeypatch.setattr(authmod, "StaahWebAuth", FakeAuth)
+    r = c.post(f"/api/hotels/{hid}/staah/web-login", headers=h, json={"property_id": "778", "username": "u", "password": "p"})
+    assert r.status_code == 200 and r.json()["status"] == "connected"
+    assert c.get(f"/api/hotels/{hid}/staah", headers=h).json()["connection"]["mode"] == "web"
+
+
+def test_staah_web_login_captcha_surfaces(c, monkeypatch):
+    from app.staah import auth as authmod
+    from app.staah.base import StaahAuthError
+
+    h = login(c)
+    hid = c.post("/api/hotels", headers=h, json={"name": "Captcha Hotel", "city": "Lonavala", "staah_max_id": "7374"}).json()["id"]
+
+    class FakeAuth:
+        def __init__(self, *a, **k):
+            pass
+
+        def close(self):
+            pass
+
+        def login(self, *a, **k):
+            raise StaahAuthError("STAAH asked for its reCAPTCHA. ... use the Partner API instead.")
+
+    monkeypatch.setattr(authmod, "StaahWebAuth", FakeAuth)
+    r = c.post(f"/api/hotels/{hid}/staah/web-login", headers=h, json={"property_id": "778", "username": "u", "password": "p"})
+    assert r.status_code == 400 and "Partner API" in r.json()["detail"]
+
+
+def test_web_auth_reads_tokens_and_hides_values():
+    """Parser: find the token / otp handle under several key spellings, hide values in the reported shape."""
+    import httpx
+
+    from app.staah.auth import StaahWebAuth
+
+    a = StaahWebAuth("https://x")
+    otp = a._read(httpx.Response(200, json={"data": {"otpToken": "h1"}}), step="login")
+    assert otp["otp_required"] and otp["otp_token"] == "h1"
+    done = a._read(httpx.Response(200, json={"data": {"access_token": "T", "propid": "P", "propertyAuthKey": "K"}}), step="otp")
+    assert done["token"] == "T" and done["propid"] == "P" and done["property_auth_key"] == "K"
+    from app.staah.base import StaahAuthError
+    try:
+        a._read(httpx.Response(401, json={}), step="login")
+        assert False
+    except StaahAuthError:
+        pass
+
+
 # ------------------------------------------------------------------ STAAH parsers
 def test_parse_ari_shapes():
     data = {"deals_data": {

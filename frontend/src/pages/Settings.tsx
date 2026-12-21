@@ -102,13 +102,25 @@ function Sources() {
     queryFn: () => api.get<StaahStatus>(`/hotels/${hid}/staah`),
     refetchInterval: (qq) => (qq.state.data?.running ? 3000 : false),
   });
-  const [mode, setMode] = useState<"web" | "partner">("web");
+  const [mode, setMode] = useState<"login" | "paste" | "partner">("login");
   const [f, setF] = useState({ token: "", propid: "", property_auth_key: "", client_id: "", client_secret: "" });
+  const [login, setLogin] = useState({ property_id: "", username: "", password: "" });
+  const [otp, setOtp] = useState("");
+  const [pending, setPending] = useState<{ otp_token: string; propid: string | null; property_auth_key: string | null } | null>(null);
   const [months, setMonths] = useState(24);
-  const connect = useSave(() => api.put(`/hotels/${hid}/staah`, { mode, ...f }));
+  const connect = useSave(() => api.put(`/hotels/${hid}/staah`, { mode: "web", ...f }));
+  const connectPartner = useSave(() => api.put(`/hotels/${hid}/staah`, { mode: "partner", client_id: f.client_id, client_secret: f.client_secret }));
+  const doLogin = useSave(() => api.post<{ status: string; otp_token: string; propid: string | null; property_auth_key: string | null }>(`/hotels/${hid}/staah/web-login`, { ...login, property_id: login.property_id || meta.staah_property_id || meta.staah_max_id }));
+  const doOtp = useSave(() => api.post(`/hotels/${hid}/staah/web-login/otp`, { otp, otp_token: pending?.otp_token, propid: pending?.propid, property_auth_key: pending?.property_auth_key }));
   const sync = useSave((body: { kinds: string[]; history_months?: number }) => api.post(`/hotels/${hid}/staah/sync`, body));
   const disconnect = useSave(() => api.del(`/hotels/${hid}/staah`));
-  useEffect(() => { if (connect.isSuccess) setF({ token: "", propid: "", property_auth_key: "", client_id: "", client_secret: "" }); }, [connect.isSuccess]);
+  useEffect(() => { if (connect.isSuccess || connectPartner.isSuccess) setF({ token: "", propid: "", property_auth_key: "", client_id: "", client_secret: "" }); }, [connect.isSuccess, connectPartner.isSuccess]);
+  useEffect(() => {
+    const d = doLogin.data as { status: string; otp_token: string; propid: string | null; property_auth_key: string | null } | undefined;
+    if (doLogin.isSuccess && d?.status === "otp_required") setPending({ otp_token: d.otp_token, propid: d.propid, property_auth_key: d.property_auth_key });
+    if (doLogin.isSuccess && d?.status === "connected") { setPending(null); setLogin({ property_id: "", username: "", password: "" }); }
+  }, [doLogin.isSuccess, doLogin.data]);
+  useEffect(() => { if (doOtp.isSuccess) { setPending(null); setOtp(""); setLogin({ property_id: "", username: "", password: "" }); } }, [doOtp.isSuccess]);
   return (
     <Q q={q}>
       {(s) => {
@@ -146,14 +158,42 @@ function Sources() {
 
             {user?.can.settings && (
               <div className="panel">
-                <h2>{c ? "Replace connection" : "Connect"}</h2>
+                <h2>{c ? "Replace connection" : "Connect STAAH"}</h2>
                 <div className="seg" role="group" aria-label="Connection type" style={{ marginBottom: 10 }}>
-                  <button aria-pressed={mode === "web"} onClick={() => setMode("web")}>Web session (test now)</button>
-                  <button aria-pressed={mode === "partner"} onClick={() => setMode("partner")}>Partner API (production)</button>
+                  <button aria-pressed={mode === "login"} onClick={() => setMode("login")}>STAAH login</button>
+                  <button aria-pressed={mode === "paste"} onClick={() => setMode("paste")}>Paste headers</button>
+                  <button aria-pressed={mode === "partner"} onClick={() => setMode("partner")}>Partner API</button>
                 </div>
-                {mode === "web" ? (
+
+                {mode === "login" && (
+                  pending ? (
+                    <>
+                      <p className="note">STAAH sent a one-time code to the login's email / phone. Enter it to finish.</p>
+                      <form className="form" onSubmit={(e) => { e.preventDefault(); doOtp.mutate(undefined); }}>
+                        <label className="field">One-time code<input autoComplete="one-time-code" inputMode="numeric" required value={otp} onChange={(e) => setOtp(e.target.value)} /></label>
+                        <div className="field" style={{ justifyContent: "flex-end", gap: 8 }}>
+                          <button type="button" className="btn" onClick={() => { setPending(null); setOtp(""); }}>Back</button>
+                          <button className="btn primary" disabled={doOtp.isPending}>Verify & connect</button>
+                        </div>
+                      </form>
+                    </>
+                  ) : (
+                    <>
+                      <p className="note">Your team signs in to STAAH here, without opening STAAH. Revenue Desk forwards the login to STAAH and keeps only the session token; the password is never stored. Read only. The token lasts about 24 hours, so a re-login is needed about once a day until the Partner API is enabled.</p>
+                      <form className="form" onSubmit={(e) => { e.preventDefault(); doLogin.mutate(undefined); }}>
+                        <label className="field">Property ID<input autoComplete="off" placeholder={meta.staah_property_id || meta.staah_max_id || ""} value={login.property_id} onChange={(e) => setLogin({ ...login, property_id: e.target.value })} /></label>
+                        <label className="field">STAAH username<input autoComplete="off" required value={login.username} onChange={(e) => setLogin({ ...login, username: e.target.value })} /></label>
+                        <label className="field">STAAH password<input type="password" autoComplete="off" required value={login.password} onChange={(e) => setLogin({ ...login, password: e.target.value })} /></label>
+                        <div className="field" style={{ justifyContent: "flex-end" }}><button className="btn primary" disabled={doLogin.isPending}>{doLogin.isPending ? "Signing in…" : "Sign in to STAAH"}</button></div>
+                      </form>
+                      <p className="note">If STAAH answers with a reCAPTCHA, a login from outside STAAH's own site can't pass it — use Partner API for that property.</p>
+                    </>
+                  )
+                )}
+
+                {mode === "paste" && (
                   <>
-                    <p className="note">For testing until STAAH enables the Partner API. Log in to STAAH Max in your browser, open DevTools → Network, click any request to <code>max-api.staah.net</code> and copy the request headers <b>authorization</b> (the whole "Bearer …" value) and <b>propid</b>, plus <b>propertyAuthKey</b> if that request has it. The token lasts about 24 hours. They stop working when that STAAH session ends. Revenue Desk only reads with them.</p>
+                    <p className="note">Alternative: log in to STAAH Max in your browser, open DevTools → Network, click any request to <code>max-api.staah.net</code> and copy the request headers <b>authorization</b> (the whole "Bearer …" value) and <b>propid</b>, plus <b>propertyAuthKey</b> if that request has it.</p>
                     <form className="form" onSubmit={(e) => { e.preventDefault(); connect.mutate(undefined); }}>
                       <label className="field" style={{ gridColumn: "1/-1" }}>Authorization header<input className="secret" type="password" autoComplete="off" required value={f.token} onChange={(e) => setF({ ...f, token: e.target.value })} /></label>
                       <label className="field" style={{ gridColumn: "1/-1" }}>propid header<input className="secret" type="password" autoComplete="off" required value={f.propid} onChange={(e) => setF({ ...f, propid: e.target.value })} /></label>
@@ -161,13 +201,15 @@ function Sources() {
                       <div className="field" style={{ justifyContent: "flex-end" }}><button className="btn primary" disabled={connect.isPending || !meta.staah_max_id}>Save connection</button></div>
                     </form>
                   </>
-                ) : (
+                )}
+
+                {mode === "partner" && (
                   <>
-                    <p className="note">Once STAAH switches on the Third Party Partner API (and Support Booking) for this property, generate the client ID and secret on STAAH's Partner API page and approve the server's IP there. Endpoint URLs go in the server settings (<code>RD_STAAH_PARTNER_*</code>).</p>
-                    <form className="form" onSubmit={(e) => { e.preventDefault(); connect.mutate(undefined); }}>
+                    <p className="note">Once STAAH switches on the Third Party Partner API (and Support Booking), generate the client ID and secret on STAAH's Partner API page and approve the server's IP there. No OTP, no captcha, no daily re-login; one group credential covers every hotel. Endpoint URLs go in the server settings (<code>RD_STAAH_PARTNER_*</code>).</p>
+                    <form className="form" onSubmit={(e) => { e.preventDefault(); connectPartner.mutate(undefined); }}>
                       <label className="field">Client ID<input className="secret" autoComplete="off" required value={f.client_id} onChange={(e) => setF({ ...f, client_id: e.target.value })} /></label>
                       <label className="field">Client secret<input className="secret" type="password" autoComplete="off" required value={f.client_secret} onChange={(e) => setF({ ...f, client_secret: e.target.value })} /></label>
-                      <div className="field" style={{ justifyContent: "flex-end" }}><button className="btn primary" disabled={connect.isPending}>Save connection</button></div>
+                      <div className="field" style={{ justifyContent: "flex-end" }}><button className="btn primary" disabled={connectPartner.isPending}>Save connection</button></div>
                     </form>
                   </>
                 )}

@@ -86,6 +86,22 @@ class StaahIn(BaseModel):
     client_secret: str | None = Field(default=None, max_length=2000)
 
 
+class StaahWebLoginIn(BaseModel):
+    property_id: str = Field(min_length=1, max_length=120)
+    username: str = Field(min_length=1, max_length=200)
+    password: str = Field(min_length=1, max_length=400)
+    # a reCAPTCHA token the browser produced, if the login page can supply one
+    captcha: str | None = Field(default=None, max_length=4000)
+
+
+class StaahWebOtpIn(BaseModel):
+    otp: str = Field(min_length=1, max_length=20)
+    otp_token: str = Field(min_length=1, max_length=8000)
+    # STAAH returns propid on login; carry it to the OTP step
+    propid: str | None = Field(default=None, max_length=500)
+    property_auth_key: str | None = Field(default=None, max_length=2000)
+
+
 class SyncIn(BaseModel):
     kinds: list[Literal["setup", "ari", "bookings", "history", "snapshot"]] = ["setup", "ari", "bookings"]
     history_months: int = Field(default=0, ge=0, le=36)
