@@ -48,6 +48,8 @@ class Hotel(Base):
     ceiling: Mapped[int | None] = mapped_column(Integer, nullable=True)
     staah_max_id: Mapped[str | None] = mapped_column(String(40), nullable=True)  # e.g. 7374, used in API paths
     staah_property_id: Mapped[str | None] = mapped_column(String(40), nullable=True)  # e.g. 778, shown in STAAH
+    # the encrypted "propid" header STAAH needs per property; one group login + this per hotel = all properties
+    staah_propid: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
     org: Mapped[Organization] = relationship(back_populates="hotels")
 
@@ -80,6 +82,21 @@ class Channel(Base):
     commission_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
     # 18% GST is charged on OTA commission; hotels in the no-ITC slab cannot claim it back.
     gst_on_commission: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class StaahSession(Base):
+    """One STAAH login for the whole group (organization). Its token is shared by every hotel;
+    each hotel adds its own propid. For the Partner API this holds the group client ID/secret."""
+
+    __tablename__ = "staah_sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), unique=True)
+    mode: Mapped[str] = mapped_column(String(20))  # web (login token) | partner (client id/secret)
+    secret: Mapped[str] = mapped_column(Text)  # encrypted: web -> {token, ...}; partner -> {client_id, client_secret}
+    status: Mapped[str] = mapped_column(String(20), default="new")  # new | ok | error | expired
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    saved_at: Mapped[datetime] = mapped_column(DateTime, default=_now)
+    saved_by: Mapped[str] = mapped_column(String(200), default="")
 
 
 class StaahConnection(Base):

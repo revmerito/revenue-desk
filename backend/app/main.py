@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .config import get_settings
 from .db import Base, engine
-from .routers import account, hotels, setup
+from .routers import account, hotels, org_staah, setup
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
@@ -23,6 +23,7 @@ app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_list, allow
 app.include_router(account.router)
 app.include_router(hotels.router)
 app.include_router(setup.router)
+app.include_router(org_staah.router)
 
 
 @app.get("/api/health")

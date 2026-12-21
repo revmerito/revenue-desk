@@ -112,7 +112,7 @@ def test_staah_connect_sync_and_real_numbers(c, monkeypatch):
     assert st["connection"]["has"] == ["propid", "token"]
     assert "tok-123" not in str(st)  # the secret never comes back
 
-    monkeypatch.setattr(sync, "client_for", lambda hotel, conn: FakeStaah(sync.local_today(hotel)))
+    monkeypatch.setattr(sync, "client_for", lambda db, hotel, conn: FakeStaah(sync.local_today(hotel)))
     r = c.post(f"/api/hotels/{hid}/staah/sync", headers=h, json={"kinds": ["setup", "ari", "bookings", "snapshot"]})
     assert r.status_code == 200, r.text
     runs = c.get(f"/api/hotels/{hid}/staah", headers=h).json()["runs"]
@@ -186,70 +186,10 @@ def test_owner_cannot_change_settings(c):
     assert c.put(f"/api/hotels/{hid}/staah", headers=o, json={"mode": "web", "token": "x", "propid": "y"}).status_code == 403
 
 
-def test_staah_web_login_flow(c, monkeypatch):
-    """The login form forwards to STAAH, handles the OTP step, and stores only the token."""
-    from app.staah import auth as authmod
-
-    h = login(c)
-    hid = c.post("/api/hotels", headers=h, json={"name": "Login Hotel", "city": "Lonavala", "staah_max_id": "7374"}).json()["id"]
-
-    class FakeAuth:
-        def __init__(self, *a, **k):
-            pass
-
-        def close(self):
-            pass
-
-        def login(self, property_id, username, password, captcha=None):
-            assert password == "my-staah-pass"  # forwarded, but never stored
-            return {"token": None, "otp_token": "otp-handle-1", "propid": "enc-propid", "property_auth_key": None,
-                    "otp_required": True, "status": 200, "shape": {}}
-
-        def verify_otp(self, otp, otp_token):
-            assert otp == "123456" and otp_token == "otp-handle-1"
-            return {"token": "session-tok", "otp_token": None, "propid": "enc-propid", "property_auth_key": "pak", "status": 200, "shape": {}}
-
-    monkeypatch.setattr(authmod, "StaahWebAuth", FakeAuth)
-    r = c.post(f"/api/hotels/{hid}/staah/web-login", headers=h, json={"property_id": "778", "username": "front.office", "password": "my-staah-pass"})
-    assert r.status_code == 200 and r.json()["status"] == "otp_required" and r.json()["otp_token"] == "otp-handle-1"
-    # nothing stored until the OTP is verified
-    assert c.get(f"/api/hotels/{hid}/staah", headers=h).json()["connection"] is None
-    r = c.post(f"/api/hotels/{hid}/staah/web-login/otp", headers=h, json={"otp": "123456", "otp_token": "otp-handle-1", "propid": "enc-propid"})
-    assert r.status_code == 200 and r.json()["status"] == "connected"
-    st = c.get(f"/api/hotels/{hid}/staah", headers=h).json()
-    assert st["connection"]["mode"] == "web" and set(st["connection"]["has"]) >= {"token", "propid"}
-    assert "my-staah-pass" not in str(st) and "session-tok" not in str(st)  # neither password nor token leaks back
-
-
-def test_staah_web_login_direct_token(c, monkeypatch):
-    from app.staah import auth as authmod
-
-    h = login(c)
-    hid = c.post("/api/hotels", headers=h, json={"name": "NoOtp Hotel", "city": "Lonavala", "staah_max_id": "7374"}).json()["id"]
-
-    class FakeAuth:
-        def __init__(self, *a, **k):
-            pass
-
-        def close(self):
-            pass
-
-        def login(self, property_id, username, password, captcha=None):
-            return {"token": "tok-direct", "otp_token": None, "propid": "pid", "property_auth_key": None, "otp_required": False, "status": 200, "shape": {}}
-
-    monkeypatch.setattr(authmod, "StaahWebAuth", FakeAuth)
-    r = c.post(f"/api/hotels/{hid}/staah/web-login", headers=h, json={"property_id": "778", "username": "u", "password": "p"})
-    assert r.status_code == 200 and r.json()["status"] == "connected"
-    assert c.get(f"/api/hotels/{hid}/staah", headers=h).json()["connection"]["mode"] == "web"
-
-
-def test_staah_web_login_captcha_surfaces(c, monkeypatch):
-    from app.staah import auth as authmod
+def _fake_auth(monkeypatch, *, otp=False, captcha=False):
+    from app.routers import org_staah
     from app.staah.base import StaahAuthError
 
-    h = login(c)
-    hid = c.post("/api/hotels", headers=h, json={"name": "Captcha Hotel", "city": "Lonavala", "staah_max_id": "7374"}).json()["id"]
-
     class FakeAuth:
         def __init__(self, *a, **k):
             pass
@@ -257,12 +197,68 @@ def test_staah_web_login_captcha_surfaces(c, monkeypatch):
         def close(self):
             pass
 
-        def login(self, *a, **k):
-            raise StaahAuthError("STAAH asked for its reCAPTCHA. ... use the Partner API instead.")
+        def login(self, property_id, username, password, cap=None):
+            if captcha:
+                raise StaahAuthError("STAAH asked for its reCAPTCHA. ... use the Partner API instead.")
+            assert password == "my-staah-pass"  # forwarded, never stored
+            if otp:
+                return {"token": None, "otp_token": "otp-handle-1", "propid": None, "property_auth_key": None, "otp_required": True, "status": 200, "shape": {}}
+            return {"token": "grp-tok", "otp_token": None, "propid": None, "property_auth_key": None, "otp_required": False, "status": 200, "shape": {}}
 
-    monkeypatch.setattr(authmod, "StaahWebAuth", FakeAuth)
-    r = c.post(f"/api/hotels/{hid}/staah/web-login", headers=h, json={"property_id": "778", "username": "u", "password": "p"})
+        def verify_otp(self, o, otp_token):
+            assert o == "123456" and otp_token == "otp-handle-1"
+            return {"token": "grp-tok", "otp_token": None, "propid": None, "property_auth_key": "pak", "status": 200, "shape": {}}
+
+    monkeypatch.setattr(org_staah, "StaahWebAuth", FakeAuth)
+
+
+def test_group_login_otp_and_captcha(c, monkeypatch):
+    """One STAAH login for the whole group, with the OTP step; the password never comes back."""
+    h = login(c)
+    _fake_auth(monkeypatch, captcha=True)
+    r = c.post("/api/staah/login", headers=h, json={"property_id": "778", "username": "u", "password": "my-staah-pass"})
     assert r.status_code == 400 and "Partner API" in r.json()["detail"]
+
+    _fake_auth(monkeypatch, otp=True)
+    r = c.post("/api/staah/login", headers=h, json={"property_id": "778", "username": "grp.admin", "password": "my-staah-pass"})
+    assert r.json()["status"] == "otp_required" and r.json()["otp_token"] == "otp-handle-1"
+    assert c.get("/api/staah", headers=h).json()["session"] is None  # nothing stored before OTP
+    r = c.post("/api/staah/login/otp", headers=h, json={"otp": "123456", "otp_token": "otp-handle-1"})
+    assert r.json()["status"] == "connected"
+    st = c.get("/api/staah", headers=h).json()
+    assert st["session"]["mode"] == "web" and "token" in st["session"]["has"]
+    assert "grp-tok" not in str(st) and "my-staah-pass" not in str(st)
+
+
+def test_group_login_direct_covers_many_properties(c, monkeypatch):
+    """One login token is shared; discover/import creates hotels and links them with their propid."""
+    h = login(c)
+    _fake_auth(monkeypatch, otp=False)
+    assert c.post("/api/staah/login", headers=h, json={"property_id": "", "username": "grp.admin", "password": "my-staah-pass"}).json()["status"] == "connected"
+
+    from app.routers import org_staah
+    monkeypatch.setattr(org_staah, "list_properties", lambda base, token, pause=0: (
+        [{"max_id": "7374", "name": "Lagoona", "propid": "enc-7374"}, {"max_id": "8001", "name": "Seaview", "propid": "enc-8001"}], {}), raising=False)
+    import app.staah.group as grp
+    monkeypatch.setattr(grp, "list_properties", lambda base, token, pause=0: (
+        [{"max_id": "7374", "name": "Lagoona", "propid": "enc-7374"}, {"max_id": "8001", "name": "Seaview", "propid": "enc-8001"}], {}))
+    disc = c.post("/api/staah/discover", headers=h).json()["properties"]
+    assert {p["max_id"] for p in disc} == {"7374", "8001"}
+    imp = c.post("/api/staah/import", headers=h, json={"properties": [{"max_id": p["max_id"], "name": p["name"], "propid": p["propid"]} for p in disc]}).json()
+    assert imp["created"] == 2 and imp["linked"] == 2
+    hotels = {x["name"]: x for x in c.get("/api/staah", headers=h).json()["hotels"]}
+    assert hotels["Lagoona"]["connected"] and hotels["Seaview"]["has_propid"]
+    # a hotel now syncs with the group token (sync.client_for resolves it); verify the client builds
+    from app.db import SessionLocal
+    from app.models import Hotel, StaahConnection
+    from app.staah.sync import client_for
+    with SessionLocal() as db:
+        hh = db.query(Hotel).filter_by(staah_max_id="8001").one()
+        conn = db.query(StaahConnection).filter_by(hotel_id=hh.id).one()
+        cl = client_for(db, hh, conn)
+        assert cl.max_id == "8001" and cl.headers["propid"] == "enc-8001"
+        assert cl.headers["Authorization"].endswith("grp-tok")
+        cl.close()
 
 
 def test_web_auth_reads_tokens_and_hides_values():

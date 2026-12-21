@@ -31,6 +31,7 @@ export interface Hotel {
   ceiling: number | null;
   staah_max_id: string | null;
   staah_property_id: string | null;
+  staah_propid: string | null;
   rooms: number | null;
 }
 export interface Freshness {
@@ -198,6 +199,16 @@ export interface SyncRunRow {
   calls: number;
   rows: number;
   message: string | null;
+}
+export interface GroupStaah {
+  session: { mode: "web" | "partner"; status: string; last_error: string | null; saved_at: string; saved_by: string; has: string[] } | null;
+  hotels: { id: number; name: string; max_id: string | null; has_propid: boolean; connected: boolean }[];
+}
+export interface DiscoveredProperty {
+  max_id: string;
+  name: string;
+  propid: string | null;
+  existing_hotel_id: number | null;
 }
 export interface StaahStatus {
   max_id: string | null;

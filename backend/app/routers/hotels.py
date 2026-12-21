@@ -17,7 +17,7 @@ router = APIRouter(prefix="/api")
 
 def hotel_out(h: Hotel, hd: HotelData | None = None) -> dict:
     return {"id": h.id, "name": h.name, "city": h.city, "kind": h.kind, "timezone": h.timezone, "currency": h.currency,
-            "floor": h.floor, "ceiling": h.ceiling, "staah_max_id": h.staah_max_id, "staah_property_id": h.staah_property_id,
+            "floor": h.floor, "ceiling": h.ceiling, "staah_max_id": h.staah_max_id, "staah_property_id": h.staah_property_id, "staah_propid": h.staah_propid,
             "rooms": hd.cap if hd else None}
 
 

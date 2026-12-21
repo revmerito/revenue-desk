@@ -11,8 +11,8 @@ from ..config import get_settings
 from ..crypto import seal, unseal
 from ..db import SessionLocal, get_db
 from ..deps import audit, get_hotel
-from ..models import AuditLog, Budget, Channel, Event, Hotel, RoomType, StaahConnection, SyncRun, User
-from ..schemas import BudgetRow, ChannelPatch, EventIn, RoomPatch, StaahIn, StaahWebLoginIn, StaahWebOtpIn, SyncIn
+from ..models import AuditLog, Budget, Channel, Event, Hotel, RoomType, StaahConnection, StaahSession, SyncRun, User
+from ..schemas import BudgetRow, ChannelPatch, EventIn, RoomPatch, StaahIn, SyncIn
 from ..staah import sync
 from ..staah.base import StaahError
 from ..staah.sync import utcnow
@@ -190,57 +190,20 @@ def staah_save(hid: int, body: StaahIn, user: User = Depends(current_user), db: 
     return {"message": "STAAH connection saved. Run a sync to check it."}
 
 
-def _store_web_session(db: Session, hid: int, user: User, token: str, propid: str, property_auth_key: str | None):
+@router.post("/staah/link")
+def staah_link(hid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """Use the group STAAH login for this hotel. Needs the hotel's propid set (Property tab)."""
+    h = settings_hotel(hid, user, db)
+    if not db.scalar(select(StaahSession).where(StaahSession.org_id == user.org_id)):
+        raise HTTPException(400, "Log in to STAAH for the group first (All hotels → Connect STAAH)")
+    if not (h.staah_max_id and h.staah_propid):
+        raise HTTPException(400, "Set this hotel's STAAH Max ID and propid on the Property tab first")
     c = db.scalar(select(StaahConnection).where(StaahConnection.hotel_id == hid))
-    secret = {"token": token, "propid": propid or "", "property_auth_key": property_auth_key or ""}
     if not c:
-        c = StaahConnection(hotel_id=hid, mode="web", secret="")
-        db.add(c)
-    c.mode, c.secret, c.status, c.last_error, c.saved_at, c.saved_by = "web", seal(secret), "new", None, utcnow(), user.name
-
-
-@router.post("/staah/web-login")
-def staah_web_login(hid: int, body: StaahWebLoginIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """Step 1 of a STAAH login from inside Revenue Desk. The password is forwarded to STAAH
-    and never stored; only the token STAAH returns is kept. If STAAH asks for an OTP, the
-    caller gets a short-lived otp_token to finish with /staah/web-login/otp."""
-    h = settings_hotel(hid, user, db)
-    from ..staah.auth import StaahWebAuth
-
-    cl = StaahWebAuth(get_settings().staah_web_base, pause=get_settings().staah_pause)
-    try:
-        res = cl.login(body.property_id.strip(), body.username.strip(), body.password, body.captcha)
-    except StaahError as e:
-        raise HTTPException(400, str(e))
-    finally:
-        cl.close()
-    if res["token"]:
-        _store_web_session(db, hid, user, res["token"], res["propid"] or body.property_id, res["property_auth_key"])
-        audit(db, user, "staah.web_login", h, otp=False)
-        db.commit()
-        return {"status": "connected", "message": "Logged in to STAAH. Run a sync to check it."}
-    audit(db, user, "staah.web_login", h, otp=True)
+        db.add(StaahConnection(hotel_id=hid, mode="web", secret=""))
+    audit(db, user, "staah.link", h)
     db.commit()
-    # otp_token is a login handle, not the session token; the browser passes it back with the OTP
-    return {"status": "otp_required", "otp_token": res["otp_token"], "propid": res["propid"], "property_auth_key": res["property_auth_key"]}
-
-
-@router.post("/staah/web-login/otp")
-def staah_web_login_otp(hid: int, body: StaahWebOtpIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    h = settings_hotel(hid, user, db)
-    from ..staah.auth import StaahWebAuth
-
-    cl = StaahWebAuth(get_settings().staah_web_base, pause=get_settings().staah_pause)
-    try:
-        res = cl.verify_otp(body.otp.strip(), body.otp_token)
-    except StaahError as e:
-        raise HTTPException(400, str(e))
-    finally:
-        cl.close()
-    _store_web_session(db, hid, user, res["token"], res["propid"] or body.propid, res["property_auth_key"] or body.property_auth_key)
-    audit(db, user, "staah.web_login_otp", h)
-    db.commit()
-    return {"status": "connected", "message": "Logged in to STAAH. Run a sync to check it."}
+    return {"message": "Linked to the group STAAH login. Run a sync to check it."}
 
 
 @router.delete("/staah")

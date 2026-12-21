@@ -49,7 +49,7 @@ def probe(a):
     with SessionLocal() as db:
         h = db.get(Hotel, a.hotel) or sys.exit("No such hotel")
         conn = db.scalar(select(StaahConnection).where(StaahConnection.hotel_id == h.id)) or sys.exit("STAAH not connected")
-        c = client_for(h, conn)
+        c = client_for(db, h, conn)
         if not isinstance(c, StaahWebClient):
             sys.exit("Probe works for the web session client")
         t = local_today(h)

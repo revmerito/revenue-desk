@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..crypto import unseal
-from ..models import AriDay, Channel, Hotel, OtbSnapshot, Reservation, ReservationNight, RoomType, StaahConnection, SyncRun
+from ..models import AriDay, Channel, Hotel, OtbSnapshot, Reservation, ReservationNight, RoomType, StaahConnection, StaahSession, SyncRun
 from .base import ON_BOOKS, BookingDetail, BookingInfo, StaahAuthError, StaahClient, StaahError
 from .partner import StaahPartnerClient
 from .web import StaahWebClient
@@ -31,17 +31,26 @@ def local_today(hotel: Hotel) -> date:
         return datetime.now(ZoneInfo("Asia/Kolkata")).date()
 
 
-def client_for(hotel: Hotel, conn: StaahConnection) -> StaahClient:
-    s, sec = get_settings(), unseal(conn.secret)
-    if conn.mode == "web":
-        if not (hotel.staah_max_id and sec.get("token") and sec.get("propid")):
-            raise StaahError("STAAH Max ID, the Authorization header and the propid header are needed")
-        return StaahWebClient(s.staah_web_base, hotel.staah_max_id, sec["token"], sec["propid"], sec.get("property_auth_key"),
-                              pause=s.staah_pause)
-    if conn.mode == "partner":
+def client_for(db: Session, hotel: Hotel, conn: StaahConnection) -> StaahClient:
+    """Builds a client for one hotel. Credentials come from the group login (StaahSession) when
+    there is one; a hotel may still carry its own pasted secret (single-hotel fallback)."""
+    s = get_settings()
+    sess = db.scalar(select(StaahSession).where(StaahSession.org_id == hotel.org_id))
+    hsec = unseal(conn.secret) if conn.secret else {}
+    gsec = unseal(sess.secret) if sess else {}
+    mode = (hsec and conn.mode) or (sess.mode if sess else conn.mode)
+    if mode == "partner":
+        cid = hsec.get("client_id") or gsec.get("client_id", "")
+        csec = hsec.get("client_secret") or gsec.get("client_secret", "")
         return StaahPartnerClient(s.staah_partner_base, s.staah_partner_token_path, s.staah_partner_ari_path, s.staah_partner_bookings_path,
-                                  sec.get("client_id", ""), sec.get("client_secret", ""), pause=s.staah_pause)
-    raise StaahError(f"Unknown connection mode {conn.mode}")
+                                  cid, csec, pause=s.staah_pause)
+    # web: token can come from the group login, propid is per hotel
+    token = hsec.get("token") or gsec.get("token")
+    propid = hsec.get("propid") or hotel.staah_propid
+    pak = hsec.get("property_auth_key") or gsec.get("property_auth_key")
+    if not (hotel.staah_max_id and token and propid):
+        raise StaahError("This hotel needs a STAAH Max ID, a group login (or pasted token), and its propid.")
+    return StaahWebClient(s.staah_web_base, hotel.staah_max_id, token, propid, pak, pause=s.staah_pause)
 
 
 # ------------------------------------------------------------------ setup
@@ -194,7 +203,7 @@ def run(db: Session, hotel: Hotel, kinds: list[str], history_months: int = 0) ->
             runs.append(sr)
             try:
                 if kind != "snapshot" and client is None:
-                    client = client_for(hotel, conn)
+                    client = client_for(db, hotel, conn)
                 today = local_today(hotel)
                 if kind == "setup":
                     sr.rows = sync_setup(db, hotel, client)

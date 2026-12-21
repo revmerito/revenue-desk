@@ -81,7 +81,7 @@ export default function Shell() {
     ...(user.can.all_hotels || list.length > 1 ? [{ id: "portfolio", label: "All hotels", g: "Portfolio", to: "/portfolio" }] : []),
     ...(hid ? HOTEL_VIEWS.map((v) => ({ ...v, to: `/h/${hid}/${v.id}` })) : []),
     ...(user.can.settings && hid ? [{ id: "settings", label: "Hotel settings", g: "Admin", to: `/h/${hid}/settings` }] : []),
-    ...(user.can.team ? [{ id: "team", label: "Team & access", g: "Admin", to: "/team" }] : []),
+    ...(user.can.team ? [{ id: "group-staah", label: "Connect STAAH", g: "Admin", to: "/staah" }, { id: "team", label: "Team & access", g: "Admin", to: "/team" }] : []),
   ];
   let last = "";
 

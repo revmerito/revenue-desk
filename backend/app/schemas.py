@@ -49,6 +49,7 @@ class HotelPatch(BaseModel):
     ceiling: int | None = Field(default=None, ge=0)
     staah_max_id: str | None = Field(default=None, max_length=40)
     staah_property_id: str | None = Field(default=None, max_length=40)
+    staah_propid: str | None = Field(default=None, max_length=500)
 
 
 class RoomPatch(BaseModel):
@@ -87,7 +88,7 @@ class StaahIn(BaseModel):
 
 
 class StaahWebLoginIn(BaseModel):
-    property_id: str = Field(min_length=1, max_length=120)
+    property_id: str = Field(default="", max_length=120)  # blank for a group/superadmin login
     username: str = Field(min_length=1, max_length=200)
     password: str = Field(min_length=1, max_length=400)
     # a reCAPTCHA token the browser produced, if the login page can supply one
@@ -100,6 +101,17 @@ class StaahWebOtpIn(BaseModel):
     # STAAH returns propid on login; carry it to the OTP step
     propid: str | None = Field(default=None, max_length=500)
     property_auth_key: str | None = Field(default=None, max_length=2000)
+
+
+class StaahImportRow(BaseModel):
+    max_id: str = Field(min_length=1, max_length=40)
+    name: str = Field(min_length=1, max_length=200)
+    city: str | None = Field(default=None, max_length=200)
+    propid: str | None = Field(default=None, max_length=500)
+
+
+class StaahImportIn(BaseModel):
+    properties: list[StaahImportRow] = Field(min_length=1)
 
 
 class SyncIn(BaseModel):

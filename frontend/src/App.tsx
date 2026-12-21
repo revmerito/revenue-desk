@@ -10,6 +10,7 @@ import Reports from "./pages/Reports";
 import { Content, Reputation } from "./pages/Guests";
 import { Team } from "./pages/Admin";
 import Settings from "./pages/Settings";
+import GroupStaah from "./pages/GroupStaah";
 
 const VIEWS: Record<string, () => JSX.Element> = {
   today: Today,
@@ -41,6 +42,7 @@ export default function App() {
         <Route path="/" element={null} />
         <Route path="/portfolio" element={<Portfolio />} />
         <Route path="/team" element={<Team />} />
+        <Route path="/staah" element={<GroupStaah />} />
         <Route path="/h/:hid/:view" element={<HotelView />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
